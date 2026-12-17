@@ -75,6 +75,23 @@ The commerce check creates separate buyer, author and operator sessions. Two cli
 
 The check covers Chinese in a light desktop window and English, Korean, Japanese and Turkish in dark mobile windows. It exercises two gallery pages, sign-in and sign-out, saves, AI retries, withdrawal and recovery. The optional `--screenshots` flag keeps six signed-out public views in a temporary directory next to the script. Do not commit the directory or account screenshots.
 
+## Same-machine gallery comparison
+
+After installing the dependencies and building the frontend above, run from the repository root.
+
+```sh
+node --test backend/tools/fixture/benchmark.test.mjs
+node backend/tools/fixture/run.mjs --benchmark-site
+```
+
+The second command creates a disposable synthetic catalog and compares the original Node demo with the Go site path from the same run. It sends anonymous `GET /api/gallery` requests only. It accepts no addresses, query text or configuration parameters and prints no service ports, control information or item bodies. Production mode is rejected. Shutdown reverses migrations and removes the temporary cluster. Demo initialization happens outside the measurement.
+
+Before timing, it deeply compares the first and last pages of `all`, `glass`, `community`, `creator` and `21st` with `latest` and `popular` sorting. It checks totals, ordering, pagination, complete public fields and response headers. Two warmup passes precede two rounds at concurrency 1 and 4. Each round samples every position three times, giving 480 timed requests overall. Service order alternates between rounds. A final comparison checks that the catalog stayed unchanged. Empty groups retain both positions.
+
+One `swan-gallery-benchmark-v1` JSON line records the OS, CPU, Node, Go, commit and manifest digest, plus sample counts, errors, compressed and decoded sizes and nearest-rank P50/P95 for each round. `networkMs` includes service work and loopback response-body transfer. `decodeMs` includes decompression, UTF-8 decoding and JSON parsing. `totalMs` covers both. Browser layout, paint, account writes and PostgreSQL deep pagination remain unmeasured. These results do not establish public-network latency or large-catalog performance. Timed request failures remain in the error counts and fail the command. Performance numbers have no cross-machine pass threshold.
+
+The [comparison record](gallery-benchmark.en.md) includes inputs, results, limitations and a candidate for immutable index reuse.
+
 ## PostgreSQL gallery exercise
 
 `GET /api/gallery` and `GET /api/popular` read the same public PostgreSQL snapshot. [Node](../../prototype/src/desk.mjs) determines eligibility, counts qualifying saves and ranks entries. For the popularity list, Go returns the IDs in the order published in `rank`, without vote counts, account information or work details. Node still serves `GET /api/charts`.

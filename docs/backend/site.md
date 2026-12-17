@@ -75,6 +75,23 @@ python -B -X utf8 -u tools/pilot/site/verify-session.py --browser chromium
 
 中文使用浅色桌面窗口，英、韩、日、土四语使用深色移动窗口。包括登录退出、两页目录、收藏、AI 请求中断后重试、下架和恢复。选项 `--screenshots` 在脚本旁另存六张**未登录**的画面。不要将临时目录或含账号的截图提交到仓库。
 
+## 同机目录性能对照
+
+完成上方依赖和前端构建后，在仓库根目录运行。
+
+```sh
+node --test backend/tools/fixture/benchmark.test.mjs
+node backend/tools/fixture/run.mjs --benchmark-site
+```
+
+第二条命令自行创建一份临时合成目录，在同次运行的原演示 Node 和 Go 联调路径间对照。只发送无账号的 `GET /api/gallery`，不接受地址、筛选文本或配置参数，不输出服务端口、控制信息或条目正文。生产环境拒绝运行。结束后回退迁移并清理临时库。它复用演示初始化，启动耗时不计入测量。
+
+先深比较 `all`、`glass`、`community`、`creator`、`21st` 的 `latest`、`popular` 首页和末页，核对总数、顺序、分页、完整公开字段与响应头。每个位置预热两次，再按 1 和 4 并发分别运行两轮，每轮各路径取三个样本，共 480 个计时请求。每轮交换服务先后顺序，末尾再核对目录未变。空来源仍保留两个位置。
+
+输出一行 `swan-gallery-benchmark-v1` JSON，记录系统、CPU、Node、Go、提交和清单摘要，以及每轮样本量、错误数、压缩和解压体积、最近秩 P50/P95。`networkMs` 包含服务工作及回环响应体传输，`decodeMs` 包含解压、UTF-8 和 JSON 解析，`totalMs` 覆盖二者。这里没有浏览器布局、绘制、账号写入或 PostgreSQL 深分页测量。不能据此推算公网延迟或大规模目录表现。计时请求失败会保留错误计数，并让命令失败。性能数字没有跨机器通过阈值。
+
+[本次复查记录](gallery-benchmark.md)包含输入、实测值、未测项和一个可后续验证的索引复用方案。
+
 ## PostgreSQL 目录演练
 
 `GET /api/gallery` 和 `GET /api/popular` 读取同一份 PostgreSQL 公开快照。[Node](../../prototype/src/desk.mjs) 判断上榜资格、统计有效收藏票数并排序。请求热门列表时，Go 按快照中 `rank` 的原顺序返回 ID 数组，不附带票数、账号或作品详情。`GET /api/charts` 仍由 Node 处理。

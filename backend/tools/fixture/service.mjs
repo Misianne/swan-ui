@@ -94,7 +94,7 @@ export async function checkService(options) {
   }
 }
 
-async function runService({ db, binary, port, login, backend, interactive, stop, writerName }, suite) {
+async function runService({ db, binary, port, login, backend, interactive, stop, writerName, benchmark }, suite) {
   stop.throwIfAborted();
   const app = spawn(binary, [], {
     cwd: backend, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
@@ -124,6 +124,11 @@ async function runService({ db, binary, port, login, backend, interactive, stop,
     const request = requester(apiPort);
     await request('/livez');
     await request('/readyz');
+    if (benchmark) {
+      assert(suite && !interactive);
+      await suite.benchmark(apiPort);
+      return;
+    }
     if (suite) await suite.verify(apiPort, !interactive);
     else assert.deepEqual(await request('/api/roadmap'), [{ name: '试点', status: 'active' }]);
     if (suite && !interactive) {

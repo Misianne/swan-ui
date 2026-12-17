@@ -1,4 +1,4 @@
-// Only the explicit synthetic --site and --check-site commands import this file.
+// Only the explicit synthetic site commands import this file.
 // The Go child never receives a session or a database path for the demo app.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -24,7 +24,8 @@ async function stop(server) {
 
 export async function startSite(writer, actionChecks = false) {
   let project;
-  const catalog = JSON.stringify(manifest());
+  const catalogRecord = manifest();
+  const catalog = JSON.stringify(catalogRecord);
   const key = randomBytes(32).toString('hex');
   const studio = studioProcesses();
   const siteBridge = {
@@ -68,6 +69,16 @@ export async function startSite(writer, actionChecks = false) {
     const config = { key, node: demo.address().port, feed: feed.address().port };
     return {
       config, close,
+      async benchmark(port) {
+        assert(!siteBridge.port && Number.isInteger(port) && port > 0 && port <= 65535);
+        siteBridge.port = port;
+        const { benchmarkGallery } = await import('./benchmark.mjs');
+        const report = await benchmarkGallery(port, config.node, {
+          pageSize: catalogRecord.data.pageSize, manifestSha256: catalogRecord.sha256,
+        });
+        console.log(JSON.stringify(report));
+        assert(report.passed, 'Gallery benchmark request failure');
+      },
       async verify(port, full) {
         assert(!siteBridge.port && Number.isInteger(port) && port > 0 && port <= 65535);
         siteBridge.port = port;
