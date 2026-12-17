@@ -19,7 +19,9 @@ Post a new plain text comment from your GitHub account. Use just the command. Pu
 
 Run `npm run sync` at the repository root before starting or pushing. See [local development](develop.en.md) for older clones, forks and conflicts.
 
-When main or a PR changes, the [sync workflow](../.github/workflows/main-sync.yml) checks open PRs targeting main. GitHub merges main into writable, conflict-free work branches on ready PRs. Authors update draft PRs, default branches and forks without permission. Allowing maintainer edits alone may still leave the bot without write access to the fork.
+On a main push or when PR checks are requested or completed, the [sync workflow](../.github/workflows/main-sync.yml) runs from the default branch and checks open PRs targeting main. GitHub merges main into writable, conflict-free work branches on ready PRs. Authors update draft PRs, default branches and forks without permission. Allowing maintainer edits alone may still leave the bot without write access to the fork.
+
+GitHub may skip checks for [PRs with merge conflicts](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request). A sweep scheduled at minutes 17 and 47 each hour catches those PRs and clears stale overlap notices after other PRs close. Actual start times depend on the Actions queue. Maintainers can also run the workflow manually.
 
 | Label | Action |
 | --- | --- |

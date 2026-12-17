@@ -19,7 +19,9 @@
 
 开工前和推送前在仓库根目录运行 `npm run sync`。[本地同步指南](develop.md)包含旧克隆、Fork 和冲突处理步骤。
 
-主线推送或 PR 状态变化后，[协作机器人](../.github/workflows/main-sync.yml)检查所有目标为 main 的开放 PR。没有冲突且有权限时，通过 GitHub 将 main 合入已就绪的工作分支。草稿、默认分支和未授权的 Fork 由作者更新。勾选允许维护者修改也不保证机器人有 Fork 写权限。
+主线推送、PR 检查创建或结束时，[协作机器人](../.github/workflows/main-sync.yml)从默认分支核对所有目标为 main 的开放 PR。没有冲突且有权限时，通过 GitHub 将 main 合入已就绪的工作分支。草稿、默认分支和未授权的 Fork 由作者更新。勾选允许维护者修改也不保证机器人有 Fork 写权限。
+
+GitHub 可能不会为[已有合并冲突的 PR](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request)创建检查。每小时第 17、47 分钟安排补查，也会清理其他 PR 关闭后失效的重叠提示。实际运行时间取决于 GitHub 排队情况。需要立即复查时，维护者可手动运行。
 
 | 标签 | 处理方式 |
 | --- | --- |

@@ -2,12 +2,13 @@ name: 主线同步与协作提醒
 on:
   push:
     branches: [main]
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft, closed]
+  # PR checks are read-only. This job runs separately in the default branch.
   workflow_run:
     workflows: ['Swan UI checks']
-    types: [completed]
+    types: [requested, completed]
+  # GitHub can omit pull_request checks when a branch already has conflicts.
+  schedule:
+    - cron: '17,47 * * * *'
   workflow_dispatch:
 
 permissions: {}
