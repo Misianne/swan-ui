@@ -56,9 +56,12 @@ python -B -X utf8 -u tools/pilot/site/verify-browser.py
 python -B -X utf8 -u tools/pilot/site/verify-studio.py
 python -B -X utf8 -u tools/pilot/site/verify-commerce.py
 python -B -X utf8 -u tools/pilot/site/verify-wallet.py
+python -B -X utf8 -u tools/pilot/site/verify-catalog-start.py
 python -B -X utf8 -u tools/pilot/site/verify-hover.py --browser chromium
 python -B -X utf8 -u tools/pilot/site/verify-session.py --browser chromium
 ```
+
+**Catalog startup**　`verify-catalog-start.py` pauses the first idle callback at 390px in dark mode and 1440px in light mode. It drags the sort control, releases a press outside the menu button and opens the menu before drawing resumes. It checks item visibility, Escape, focus and search. Allow two 20-second waits for stalled headers and a stalled response body. Both must offer a retry. The third request restores the list.
 
 **Glass cards**　`verify-hover.py` checks first hover, cancellation, popup boundaries, keyboard focus, search text and reduced motion. Device previews on detail pages stay interactive. Only the reviewed list of bundled examples plays automatically. User submissions and imported works keep their separate preview boundaries.
 

@@ -92,8 +92,9 @@ export function startPreviewAutoplay(name: string, host: HTMLElement, locale: Lo
       case 'glass-search-basic': {
         const input = host.querySelector<HTMLInputElement>('input:not([type="hidden"])')
         if (!input) return
+        // The Turkish site renders the upstream English demo, including its search options.
         const word = name === 'glass-input-basic' ? 'hello@example.com'
-          : { zh: '地图', ja: '地図', ko: '지도', en: 'Maps', tr: 'Haritalar' }[locale]
+          : { zh: '地图', ja: '地図', ko: '지도', en: 'Maps', tr: 'Maps' }[locale]
         const length = (n + 1) % (word.length + 1)
         write(input, word.slice(0, length))
         return later(length === word.length ? 1300 : length === 0 ? 800 : 115)

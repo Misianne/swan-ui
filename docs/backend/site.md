@@ -56,9 +56,12 @@ python -B -X utf8 -u tools/pilot/site/verify-browser.py
 python -B -X utf8 -u tools/pilot/site/verify-studio.py
 python -B -X utf8 -u tools/pilot/site/verify-commerce.py
 python -B -X utf8 -u tools/pilot/site/verify-wallet.py
+python -B -X utf8 -u tools/pilot/site/verify-catalog-start.py
 python -B -X utf8 -u tools/pilot/site/verify-hover.py --browser chromium
 python -B -X utf8 -u tools/pilot/site/verify-session.py --browser chromium
 ```
+
+**组件库首屏**　`verify-catalog-start.py` 会在 390px 暗色和 1440px 亮色窗口暂缓首轮空闲回调。在此期间拖动排序、移出按钮再松手、打开菜单，随后恢复绘制，检查文字持续可读、Esc 返回焦点和搜索。脚本还会分两次模拟目录响应头和正文停滞，分别等待 20 秒。两次都应出现重试按钮，第三次恢复正常列表。
 
 **玻璃卡片**　`verify-hover.py` 检查首次悬停、快速划过、弹层边界、键盘焦点、搜索内容和减少动态效果。详情页的手机预览仍需手动操作。站内只对明确列出的内置示例自动演示，用户作品和外部收录继续走各自的隔离预览。
 

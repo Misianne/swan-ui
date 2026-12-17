@@ -1,0 +1,20 @@
+{
+  "slug": "beat-sequencer",
+  "name": "BeatSequencer",
+  "title": "网页节奏步进器",
+  "summary": "在浏览器里编排四轨十六拍节奏网格，用键盘或指针切换拍点，本地合成试听与静音回退，不请求外部音频。",
+  "category": "media",
+  "tags": [
+    "节奏",
+    "步进器",
+    "鼓机",
+    "音频合成",
+    "Web Audio",
+    "节拍网格",
+    "beat sequencer",
+    "step grid"
+  ],
+  "author": "lmy-0311",
+  "license": "MIT",
+  "entry": "index.tsx"
+}

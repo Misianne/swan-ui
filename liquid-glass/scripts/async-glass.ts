@@ -6,6 +6,18 @@ import type { Plugin } from 'vite'
 // reapplying this small scheduling change to a different engine.
 const reviewedBlob = 'c2ce33a4d0cd8c2f3ffbc2048888c16dba810118'
 const popupBlob = '2e627ac32579aabae20d28cf2fd8b2b205e3b33a'
+const layerBlob = '649c118763c2e0986718508c9b0995f684431dca'
+const lensBlob = 'ea9d2562a94ba309a80366dcbdfa9003d447a6a8'
+const schedule = "import { catalogGlass, isCatalog } from '@/site/controls/first-glass'\n"
+
+// The same effects still bind press, drag and keyboard handlers immediately.
+// Defer only the WebGL context used by the three reviewed view types.
+export function deferredLens(source: string, layer: boolean): string | null {
+  const original = source.replace(/\r\n/g, '\n')
+  const hash = createHash('sha1').update('blob ' + Buffer.byteLength(original) + '\0').update(original).digest('hex')
+  if (hash !== (layer ? layerBlob : lensBlob)) return null
+  return schedule + original.replace('disabled ? null : getGlassEngine()', 'disabled ? null : catalogGlass(getGlassEngine)')
+}
 
 // If WebP is unavailable (including the file viewer), the inert preview
 // scales a whole demo. The popup canvas is inside that scaled element.
@@ -14,7 +26,16 @@ export function posterPopup(source: string): string | null {
   const original = source.replace(/\r\n/g, '\n')
   const hash = createHash('sha1').update('blob ' + Buffer.byteLength(original) + '\0').update(original).digest('hex')
   if (hash !== popupBlob) return null
-  return original
+  return schedule + original
+    .replace('    engine = getGlassEngine()', '    engine = catalogGlass(getGlassEngine)')
+    .replace('    const e = getGlassEngine()', `    const pendingPaint = !ready && isCatalog()
+    if (pendingPaint) el.dataset.glassOff = ''
+    const e = catalogGlass(getGlassEngine)`)
+    // A menu already open in CSS must not disappear and replay its entrance
+    // when the first GPU frame arrives. Use the existing instant keyboard path.
+    .replace('const snap = still || (now !== wasOpen && byKey)',
+      "const snap = still || (now !== wasOpen && byKey) || (now && !wasOpen && content?.hasAttribute('data-glass-off'))")
+    .replace('        panelDrawn = true', '        panelDrawn = true\n        if (pendingPaint) delete el.dataset.glassOff')
     .replace('  let host: HTMLElement | null = null', '  let host: HTMLElement | null = null\n  let poster = false')
     .replace('    host = el\n', "    host = el\n    poster = !!el.closest('.sw-poster[inert] .sw-sample')\n")
     .replace('const a = sc === 1 && stretch.x === 1 && stretch.y === 1 ? r', 'const a = !poster && sc === 1 && stretch.x === 1 && stretch.y === 1 ? r')
@@ -38,7 +59,6 @@ export function asyncEngine(source: string): string | null {
     .replace('const attr =', 'attr =') + original.slice(sampler, samplerEnd) +
     original.slice(frost, frostEnd).replace('const frostPassAt =', 'frostPassAt =')
   const start = [
-    "  const parallel = gl.getExtension('KHR_parallel_shader_compile')",
     '  gl.linkProgram(program)',
     '  let attr = 0',
     '  let frostPassAt: WebGLUniformLocation | null = null',
@@ -93,6 +113,26 @@ export function asyncEngine(source: string): string | null {
   // button forces another synchronous GPU readback of the previous frame.
   return (original.slice(0, from) + start + original.slice(first, sampler) +
     original.slice(samplerEnd, frost) + original.slice(frostEnd))
+    .replace('  if (!gl) return null\n  const compile =', "  if (!gl) return null\n  const parallel = gl.getExtension('KHR_parallel_shader_compile')\n  const compile =")
+    // Only the first paint of a cold catalog is staggered. All live views,
+    // open popups and pointer-driven animations keep the normal timing.
+    .replace('  const frame = (now: number) => {', `  const catalogRoute = () => typeof location !== 'undefined' && !window.frameElement &&
+    location.protocol !== 'file:' && /^\\/(?:(?:en|zh|ja|ko|tr)\\/)?components\\/?$/.test(location.pathname)
+  let warming = catalogRoute()
+  let firstPaint = 0
+  const frame = (now: number) => {
+    if (warming && !catalogRoute()) warming = false
+    firstPaint = 0`)
+    .replace('    const m = read !== undefined ? read : v.lens(refresh)',
+      `    if (warming && !shown.has(v) && !v.held && !v.choices && !v.canvas.closest('[data-glass-popup], dialog')) {
+      if (firstPaint++ > 0) {
+        v.dirty = true
+        wake()
+        return
+      }
+    }
+    const m = read !== undefined ? read : v.lens(refresh)`)
+    .replace('    if (relit) running = true', '    if (ready && firstPaint <= 1) warming = false\n    if (relit) running = true')
     // A transient catalog frame must not compile the glass shaders in
     // software on every hover. Request the upstream CSS fallback on such
     // devices. Neither the document nor a manual device preview opts in.
@@ -132,6 +172,14 @@ export function asyncGlass(): Plugin {
     transform(source, id) {
       if (this.environment.name !== 'client') return
       const path = id.replaceAll('\\','/')
+      if (/\/src\/components\/liquid-glass\/glass-(?:layer|lens)\.tsx$/.test(path)) {
+        const code = deferredLens(source, path.endsWith('/glass-layer.tsx'))
+        if (!code) {
+          this.warn('Liquid Glass UI 镜片已更新。恢复原有挂载时机，请复核首屏调度。')
+          return
+        }
+        return { code, map: null }
+      }
       if (path.endsWith('/src/components/liquid-glass/glass-popup.tsx')) {
         const code = posterPopup(source)
         if (!code) {

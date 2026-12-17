@@ -2,46 +2,34 @@ import type { Locale } from '../i18n'
 import LiquidGlassSignIn from '../../community/LiquidGlassSignIn'
 import GlassArcPricing from '../../community/GlassArcPricing'
 import QuickstartChecklist from '../../community/QuickstartChecklist'
-import signIn from '../../community/LiquidGlassSignIn.tsx?raw'
-import pricing from '../../community/GlassArcPricing.tsx?raw'
-import checklist from '../../community/QuickstartChecklist.tsx?raw'
 import OrbitStudy from '../../community/OrbitStudy'
-import rawOrbitStudy from '../../community/OrbitStudy.tsx?raw'
 import SignalGrid from '../../community/SignalGrid'
-import rawSignalGrid from '../../community/SignalGrid.tsx?raw'
 import TravelPass from '../../community/TravelPass'
-import rawTravelPass from '../../community/TravelPass.tsx?raw'
 import SpringDrag from '../../community/SpringDrag'
-import rawSpringDrag from '../../community/SpringDrag.tsx?raw'
 import BudgetRange from '../../community/BudgetRange'
-import rawBudgetRange from '../../community/BudgetRange.tsx?raw'
 import QuickSwitch from '../../community/QuickSwitch'
-import rawQuickSwitch from '../../community/QuickSwitch.tsx?raw'
 import './community.css'
 
 const examples = {
-  'orbit-study': { Component:OrbitStudy, source:rawOrbitStudy },
-  'signal-data-grid': { Component:SignalGrid, source:rawSignalGrid },
-  'tilt-pass': { Component:TravelPass, source:rawTravelPass },
-  'spring-drag': { Component:SpringDrag, source:rawSpringDrag },
-  'budget-range-slider': { Component:BudgetRange, source:rawBudgetRange },
-  'quick-command': { Component:QuickSwitch, source:rawQuickSwitch },
-  'glass-sign-in': { Component: LiquidGlassSignIn, source: signIn },
-  'tier-pricing': { Component: GlassArcPricing, source: pricing },
-  'quickstart-checklist': { Component: QuickstartChecklist, source: checklist },
+  'orbit-study': OrbitStudy,
+  'signal-data-grid': SignalGrid,
+  'tilt-pass': TravelPass,
+  'spring-drag': SpringDrag,
+  'budget-range-slider': BudgetRange,
+  'quick-command': QuickSwitch,
+  'glass-sign-in': LiquidGlassSignIn,
+  'tier-pricing': GlassArcPricing,
+  'quickstart-checklist': QuickstartChecklist,
 }
 
-function example(slug: string) {
+export type ExampleId = keyof typeof examples
+export function exampleId(slug: string): ExampleId {
   if (!Object.hasOwn(examples, slug)) throw new Error('Unknown example: ' + slug)
-  return examples[slug as keyof typeof examples]
-}
-
-export function communityCode(slug: string): string {
-  return example(slug).source
+  return slug as ExampleId
 }
 
 export function CommunityPreview({ slug, locale, compact }: { slug: string; locale: Locale; compact?: boolean }) {
-  const { Component } = example(slug)
+  const Component = examples[exampleId(slug)]
   return (
     <div className="swan-community" data-compact={compact || undefined} data-example={slug} inert={compact}>
       <div className="swan-community-canvas">

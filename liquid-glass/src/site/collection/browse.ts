@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react'
 import {usePublication} from '../publication'
 import {asEntry,type Work} from '../space/model'
 import {collection} from './catalog'
+import {createGalleryRequest} from './gallery-request'
 import {toEntry,type SnapshotEntry} from './snapshot'
 import {pageSize,type Filter,type Result,type Sort} from './grid'
 import type {Category} from './classify'
@@ -15,7 +16,6 @@ type Slice={
 type Data=Omit<Slice,'items'>&{cards:Result[]}
 type Cached={value:Data;until:number}
 const cache=new Map<string,Cached>()
-const pending=new Map<string,Promise<Data>>()
 const local=new Map(collection.map(row=>[row.id,row]))
 const address=(q:Query)=>'/api/gallery?group='+q.group+'&sort='+q.sort+(q.preview?'&preview=1':'')+(q.category?'&category='+q.category:'')+'&page='+q.page
 const key=(url:string,version:string)=>version+'|'+url
@@ -23,26 +23,20 @@ function current(id:string) {
   const item=cache.get(id)
   return item && item.until>Date.now()?item.value:undefined
 }
+const request=createGalleryRequest<Data>((id,body)=>{
+  const {items,...data}=body as Slice
+  const cards=items.map(e=>e.work?asEntry(e.work):e.snapshot?toEntry(e.snapshot):local.get(e.id)!)
+  if(cards.some(e=>!e))throw Error('unknown item')
+  const value={...data,cards}
+  cache.delete(id)
+  cache.set(id,{value,until:Date.now()+Math.min(35,data.refreshIn??35)*1000})
+  if(cache.size>18)cache.delete(cache.keys().next().value!)
+  return value
+})
 function load(url:string,version:string,warm=false):Promise<Data> {
   const id=key(url,version)
   const previous=current(id)
-  if(previous)return Promise.resolve(previous)
-  const waiting=pending.get(id)
-  if(waiting)return waiting
-  const work=fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',priority:warm?'low':'auto'})
-    .then(async r=>{
-      if(!r.ok)throw Error('catalog')
-      const {items,...data}=await r.json() as Slice
-      const cards=items.map(e=>e.work?asEntry(e.work):e.snapshot?toEntry(e.snapshot):local.get(e.id)!)
-      if(cards.some(e=>!e))throw Error('unknown item')
-      const value={...data,cards}
-      cache.delete(id)
-      cache.set(id,{value,until:Date.now()+Math.min(35,data.refreshIn??35)*1000})
-      if(cache.size>18)cache.delete(cache.keys().next().value!)
-      return value
-    }).finally(()=>pending.delete(id))
-  pending.set(id,work)
-  return work
+  return previous?Promise.resolve(previous):request(id,url,warm)
 }
 
 export function useBrowse(enabled:boolean,query:Query) {
