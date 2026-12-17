@@ -202,9 +202,10 @@
 }
 .cpg-work-order svg, .cpg-work-pick:focus-visible .cpg-work-order span { display: none }
 .cpg-work-pick:focus-visible .cpg-work-order svg { display: block }
-.cpg-order-actions { position: relative; display: flex }
-.cpg-order-actions button:first-child svg { transform: rotate(90deg) }
-.cpg-order-actions button:last-child svg { transform: rotate(-90deg) }
+.cpg-order-actions { border: 1px solid var(--rail) }
+.cpg-order-actions > button { width: 34px; padding-inline: 0 }
+.cpg-order-actions .cpg-up svg { transform: rotate(180deg) }
+.cpg-order-actions > button:focus-visible { outline: 2px solid var(--kind-improved); outline-offset: -2px }
 .cpg-switch > div { display: flex; justify-content: space-between }
 .cpg-switch label { gap: 4px }
 .cpg-switch label span:first-child { color: var(--foreground); font-size: 14px }
@@ -228,7 +229,7 @@
   .cpg-link-row label:nth-child(2) { grid-row: 2; grid-column: 1 / -1 }
   .cpg-work-thumb { width: 44px }
   .cpg-work-option, .cpg-work-pick { gap: 6px; font-size: 13px }
-  .cpg-order-actions .sn-button.sn-icon { width: 30px }
+  .cpg-order-actions > button { width: 30px }
 }
 
 /* The banner and its preview share the same crop and text overlay. */
