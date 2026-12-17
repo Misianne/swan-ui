@@ -91,6 +91,7 @@ const labels = {
   min:'最低申请金额|Minimum payout|최소 출금액|最低申請額|Minimum tutar',
   searchLabel:'筛选流水|Filter transactions|거래 필터|取引を絞り込む|İşlemleri filtrele',
   select:'选择日期查看当日的收支|Select a day to see transactions|날짜를 선택해 수입과 지출 보기|日付を選択して収支を確認|Günlük hareketler için tarih seç',
+  summary:'恢复周期汇总|Show period total|기간 합계 보기|期間合計に戻す|Dönem toplamına dön',
 }
 export function incomeWords(locale: Locale) {
   const col = {zh:0,en:1,ko:2,ja:3,tr:4}[locale]
