@@ -69,7 +69,7 @@ function LanguageMenu({ locale }: { locale: Locale }) {
 function ThemeToggle({ locale, compact = false }: { locale: Locale; compact?: boolean }) {
   const [theme] = useTheme()
   return (
-    <GlassButtonGroupItem className={cn('w-8 px-0! [&_svg]:size-4!',compact && 'max-[336px]:hidden!')}
+    <GlassButtonGroupItem className={cn('w-8 px-0! [&_svg]:size-4! [&_svg]:pointer-events-none',compact && 'max-[336px]:hidden!')}
       onPointerEnter={warmTheme}
       onFocus={warmTheme}
       onClick={(event) => turnTheme(theme === 'dark' ? 'light' : 'dark', event.currentTarget)}

@@ -186,10 +186,12 @@ async function exercise(db, connect, port, binary, stop) {
     if (binary) {
       step = 'checking the loopback service';
       const mode = process.argv[2];
-      const site = mode === '--check-site' || mode === '--site';
+      const site = ['--check-site', '--site', '--benchmark-site'].includes(mode);
       const run = (publisher, writerName) => checkService({
         db, binary, port, login, backend, stop,
         site, publisher, writerName,
+        actionChecks: mode === '--check-site',
+        benchmark: mode === '--benchmark-site',
         interactive: mode === '--serve' || mode === '--site',
       });
       if (!site) await run();
@@ -219,7 +221,7 @@ async function exercise(db, connect, port, binary, stop) {
 
 async function main() {
   assert(process.argv.length === 2 || (process.argv.length === 3 &&
-    ['--serve', '--check-service', '--site', '--check-site'].includes(process.argv[2])));
+    ['--serve', '--check-service', '--site', '--check-site', '--benchmark-site'].includes(process.argv[2])));
   assert(!process.argv[2]?.endsWith('site') || process.env.NODE_ENV !== 'production');
   // Allow only platform essentials and build cache locations, before importing pg.
   for (const name of Object.keys(process.env)) {

@@ -121,7 +121,7 @@ const { code } = await transformWithOxc(library.slice(library.indexOf('type Moda
   jsx: { runtime: 'classic', pragma: 'element', pragmaFrag: 'fragment' },
 })
 function fixture() {
-  let cursor, rows, open, request, activeId, alert
+  let cursor, rows, open, request, activeId, alert, folders
   const state = []
   const calls = []
   const desk = {
@@ -132,12 +132,17 @@ function fixture() {
     words, Checkbox, ApiIssue: class {}, fragment: 'fragment', Dialog: 'dialog', GlassTabs: 'tabs',
     GlassButton: 'button', Icon: 'icon', Filters: 'filters', Search: 'search',
     memo: (fn) => fn, useMemo: (fn) => fn(), useCallback: (fn) => fn,
+    useRef(initial) {
+      const i = cursor++
+      return state[i] ??= { current: initial }
+    },
     useState(initial) {
       const i = cursor++
       if (!(i in state)) state[i] = initial
       return [state[i], (next) => { state[i] = typeof next === 'function' ? next(state[i]) : next }]
     },
     element(type, props, child) {
+      if (props?.className === 'ws-folders') folders = props
       if (type === Checkbox) rows.push(props)
       if (props?.dialog) open = props.dialog
       if (props?.role === 'alert') alert = child
@@ -159,8 +164,35 @@ function fixture() {
     return rows
   }
   render()
-  return { render, calls, desk, folderCounter, get request() { return request }, get alert() { return alert } }
+  return { render, calls, desk, folderCounter, get folders() { return folders }, get request() { return request }, get alert() { return alert } }
 }
+
+test('多行分类拖动按释放位置选中，单行拖动和同一项点击交给原控件', () => {
+  const f = fixture()
+  const events = []
+  const rail = { clientHeight: 48 }
+  const tab = name => ({
+    parentElement: rail, offsetHeight: 40,
+    focus: () => events.push('focus ' + name),
+    click: () => events.push('click ' + name),
+  })
+  const a = tab('A'), b = tab('B')
+  const pointer = item => ({
+    isPrimary: true, button: 0, target: { closest: () => item },
+    stopPropagation: () => events.push('handled'),
+  })
+  f.folders.onPointerDownCapture(pointer(a))
+  f.folders.onPointerUpCapture(pointer(b))
+  assert.deepEqual(events, [])
+  rail.clientHeight = 92
+  f.folders.onPointerDownCapture(pointer(a))
+  f.folders.onPointerUpCapture(pointer(a))
+  assert.deepEqual(events, ['handled'])
+  f.folders.onPointerDownCapture(pointer(a))
+  f.render()
+  f.folders.onPointerUpCapture(pointer(b))
+  assert.deepEqual(events, ['handled', 'handled', 'focus B', 'click B'])
+})
 
 test('请求失败或被拒绝时只重置受影响的框，成功后保留组件和服务端值', async () => {
   const f = fixture()

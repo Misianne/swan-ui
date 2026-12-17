@@ -31,7 +31,7 @@ try {
   run(process.execPath, ['--test', 'tools/pilot/migration-map/check.test.mjs',
     'tools/backend-intake.test.mjs', 'backend/tools/contracts.test.mjs',
     'backend/services/compiler/compiler.test.mjs', 'backend/tools/fixture/publisher.test.mjs',
-    'backend/tools/fixture/postgres-files.test.mjs'])
+    'backend/tools/fixture/postgres-files.test.mjs', 'backend/tools/fixture/benchmark.test.mjs'])
   run('gofmt', ['-l', 'cmd', 'internal'], api, true)
   run('go', ['mod', 'verify'], api)
   run('go', ['mod', 'tidy', '-diff'], api)

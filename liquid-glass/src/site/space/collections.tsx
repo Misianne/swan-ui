@@ -99,6 +99,9 @@ const rows = {
   clearFilter: ['查看全部合集', 'Show all collections', '모든 컬렉션 보기', 'すべてのコレクションを見る', 'Tüm koleksiyonları göster'],
   openCollection: ['打开合集', 'Open collection', '컬렉션 열기', 'コレクションを開く', 'Koleksiyonu aç'],
   backToCollections: ['全部合集', 'All collections', '모든 컬렉션', 'コレクション一覧', 'Tüm koleksiyonlar'],
+  unavailable: ['合集暂不可用', 'Collection unavailable', '컬렉션을 볼 수 없습니다', 'コレクションを表示できません', 'Koleksiyona erişilemiyor'],
+  unavailableText: ['这个合集可能已设为私有或已删除。', 'This collection may be private or deleted.', '비공개로 전환되었거나 삭제된 컬렉션일 수 있습니다.', 'このコレクションは非公開に設定されたか、削除された可能性があります。', 'Bu koleksiyon gizlenmiş veya silinmiş olabilir.'],
+  backToCreator: ['返回作者主页', 'Back to creator profile', '작가 프로필로 돌아가기', '作者のプロフィールに戻る', 'Üretici profiline dön'],
   readOnlyTitle: ['只读合集', 'Read-only collection', '읽기 전용 컬렉션', '閲覧専用コレクション', 'Salt okunur koleksiyon'],
   readOnlyText: ['这个合集由其他策展人维护。原作者、来源与许可信息均按原样保留。', 'This collection is maintained by another curator. Original authors, sources and licenses remain intact.', '이 컬렉션은 다른 큐레이터가 관리합니다. 원작자와 출처, 라이선스 정보는 그대로 유지됩니다.', 'このコレクションは別のキュレーターが管理しています。原作者・出典・ライセンスはそのまま保持されます。', 'Bu koleksiyon başka bir küratör tarafından yönetilir. Özgün yazarlar, kaynaklar ve lisanslar korunur.'],
   ownTitle: ['这是你的合集', 'This is your collection', '내 컬렉션입니다', 'あなたのコレクションです', 'Bu sizin koleksiyonunuz'],
@@ -206,7 +209,7 @@ export type CollectionsStudioProps = {
 
 export type PublicCollectionsProps = {
   locale: Locale
-  hub: PublicCollectionsHub
+  hub: PublicCollectionsHub | undefined
   ownCollections?: readonly CollectionData[]
   selectedId?: string
   onSelect?: (collection: CollectionData) => void
@@ -970,6 +973,7 @@ function clearCollectionLocation() {
   if (typeof location === 'undefined' || typeof history === 'undefined') return
   const url = new URL(location.href)
   url.searchParams.delete('collection')
+  url.searchParams.set('tab', 'collections')
   url.hash = ''
   history.replaceState(history.state, '', url.pathname + url.search + url.hash)
 }
@@ -994,23 +998,23 @@ export function PublicCollections({
 }: PublicCollectionsProps) {
   const t = collectionWords(locale)
   const [filter, setFilter] = useState<'all' | CollectionKind>('all')
-  const [routeId, setRouteId] = useState('')
+  const [routeId, setRouteId] = useState(locationCollectionId)
   const [dismissed, setDismissed] = useState(false)
   const pushed = useRef(false)
   const restore = useRef<{ id: string; top: number } | null>(null)
-  const mine = ownCollections || hub.ownCollections
+  const mine = ownCollections || hub?.ownCollections
   const collections = useMemo(() => {
     const merged = new Map<string, CollectionData>()
-    for (const collection of hub.collections || []) {
+    for (const collection of hub?.collections || []) {
       if (isLivePublic(collection)) merged.set(collection.id, collection)
     }
-    if (hub.hub === true) {
+    if (hub?.hub === true) {
       for (const collection of mine || []) {
         if (isLivePublic(collection)) merged.set(collection.id, collection)
       }
     }
     return [...merged.values()]
-  }, [hub.collections, hub.hub, mine])
+  }, [hub?.collections, hub?.hub, mine])
   const controlled = selectedId !== undefined
 
   useEffect(() => {
@@ -1044,7 +1048,7 @@ export function PublicCollections({
 
   useEffect(() => {
     const previous = restore.current
-    if (!previous) return
+    if (!previous || !hub) return
     const frame = window.requestAnimationFrame(() => {
       if (activeId) {
         window.scrollTo({ top: 0, left: 0 })
@@ -1056,7 +1060,7 @@ export function PublicCollections({
       }
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [activeId])
+  }, [activeId, hub])
 
   function openCollection(collection: CollectionData) {
     restore.current = { id: collection.id, top: window.scrollY }
@@ -1090,6 +1094,11 @@ export function PublicCollections({
     onBack?.()
   }
 
+  if (!hub) return <div className="uc-pending" aria-busy>{words(locale).loading}</div>
+  if (activeId && !active) return <EmptyPanelWithLabel
+    icon={<Icon name="albums" size={27}/>} title={t.unavailable} text={t.unavailableText}
+    action={closeCollection} actionLabel={t.clearFilter}
+  />
   if (active) return <PublicCollection
     locale={locale}
     collection={active}

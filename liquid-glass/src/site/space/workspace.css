@@ -51,21 +51,29 @@
 .ws-tabs a[aria-current]{font-weight:630}
 .ws-tabs a[aria-current]::after{content:"";height:2px;border-radius:4px;position:absolute;inset:auto 0 0;background:currentColor}
 .ws-tabs a[aria-current] span{background:color-mix(in srgb,var(--foreground) 8%,transparent)}
-.ws-folders{display:flex;align-items:center;gap:14px;padding:24px 3px 8px;margin-inline:-3px;overflow:auto;overscroll-behavior-x:contain;scrollbar-color:var(--border) transparent}
-.ws-folder-tabs{flex:none}
-.ws-folder-tabs [role=radio]{gap:12px}
-.ws-folder{display:inline-flex;align-items:center;gap:12px}
-.ws-folder bdi{max-width:150px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.ws-folder small{font-size:var(--text-caption);color:var(--ws-text);margin-left:auto;font-variant-numeric:tabular-nums}
-.ws-create{font-size:var(--text-ui)}
-.uc-dialog .ws-folder-name input{padding:0;border:0;background:transparent;outline:none}
+.ws-folders{display:flex;align-items:flex-start;flex-wrap:wrap;gap:10px 14px;padding:24px 3px 8px;margin-inline:-3px}
+.ws-folders .ws-folder-tabs{display:flex;flex:0 1 auto;flex-wrap:wrap;min-width:0;max-width:100%;gap:4px 10px;border-radius:24px}
+.ws-folder-tabs [role=radio]{flex:none;gap:7px;inline-size:153px;min-width:0;padding-inline:10px;justify-content:flex-start}
+.ws-folder-tabs>canvas{transition:opacity .16s ease}
+.ws-folder-tabs[data-glass-moving]:not([data-glass-traveling])>canvas{opacity:0}
+.ws-folder-tabs[data-glass-moving]:not([data-glass-traveling]) [data-glass-highlight]{opacity:1}
+.ws-folder-tabs [data-glass-highlight]{background-color:rgba(255,255,255,.5);background-image:radial-gradient(120% 160% at 12% 0%,rgba(255,255,255,.95),rgba(255,255,255,0) 56%),linear-gradient(155deg,rgba(255,255,255,.64),rgba(255,255,255,.08) 48%,rgba(255,255,255,.34));box-shadow:inset 0 1px 0 rgba(255,255,255,1),inset 0 -1px 1px rgba(15,20,35,.13),inset 0 0 0 1px rgba(255,255,255,.6),0 1px 2px rgba(15,20,35,.14),0 8px 22px -8px rgba(15,20,35,.36);-webkit-backdrop-filter:blur(14px) saturate(1.55);backdrop-filter:blur(14px) saturate(1.55);transition:opacity .18s ease}
+.ws-folder-tabs [data-glass-highlight]::after{content:"";position:absolute;inset:1px;border-radius:inherit;background:linear-gradient(118deg,rgba(255,255,255,.52),rgba(255,255,255,0) 42%,rgba(255,255,255,.22) 100%);pointer-events:none}
+:root[data-theme=dark] .ws-folder-tabs [data-glass-highlight]{background-color:rgba(255,255,255,.14);background-image:radial-gradient(120% 160% at 12% 0%,rgba(255,255,255,.34),rgba(255,255,255,0) 56%),linear-gradient(155deg,rgba(255,255,255,.2),rgba(255,255,255,.02) 48%,rgba(255,255,255,.1));box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -1px 1px rgba(0,0,0,.42),inset 0 0 0 1px rgba(255,255,255,.18),0 2px 4px rgba(0,0,0,.32),0 9px 22px -9px rgba(0,0,0,.7)}
+:root[data-theme=dark] .ws-folder-tabs [data-glass-highlight]::after{background:linear-gradient(118deg,rgba(255,255,255,.26),rgba(255,255,255,0) 42%,rgba(255,255,255,.08) 100%)}
+.ws-folder-tabs [role=radio] > span:has(> .ws-folder){display:flex;flex:1;min-width:0}
+.ws-folder{display:inline-flex;flex:1;min-width:0;align-items:center;gap:6px}
+.ws-folder bdi{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:start}
+.ws-folder small{flex:none;font-size:var(--text-caption);color:var(--ws-text);font-variant-numeric:tabular-nums}
+.ws-create{flex:none;font-size:var(--text-ui)}
+.uc-dialog .ws-folder-name input:not([type=checkbox]){padding:0;border:0;border-radius:0;background:transparent;color:inherit;box-shadow:none;outline:none}
+.uc-dialog .ws-folder-name input:not([type=checkbox]):focus,
+.uc-dialog .ws-folder-name input:not([type=checkbox]):focus-visible{outline:none}
 .ws-folder-name:focus-within{outline:2px solid var(--ring);outline-offset:2px}
-.ws-folder-art{--fc:hsl(var(--tone) 66% 61%);--sheet:var(--surface);width:34px;height:22px;display:inline-block;position:relative;border-radius:4px;background:var(--fc);transform:translateY(2px);isolation:isolate}
-[data-theme=dark] .ws-folder-art{--sheet:var(--foreground)}
-.ws-folder-art::before{position:absolute;content:"";border-radius:4px 3px 0 0;left:0;top:-4px;width:45%;height:5px;background:var(--fc);transform-origin:left bottom;transform:skewX(27deg)}
-.ws-folder-art i,.ws-folder-art b{position:absolute;border-radius:2px;background:var(--sheet);box-shadow:0 0 0 .7px color-mix(in srgb,var(--fc) 48%,transparent);width:84%;height:17px;left:8%;top:3px;transform:rotate(-3deg);transform-origin:center bottom}
-.ws-folder-art b{transform:translateY(1px) rotate(3deg);background:color-mix(in srgb,var(--fc) 12%,var(--sheet))}
-.ws-folder-art::after{content:"";position:absolute;inset:5px -1px -1px;border-radius:3px 3px 5px 5px;transform:perspective(38px) rotateX(-7deg);transform-origin:center bottom;background:color-mix(in srgb,var(--fc) 78%,transparent);backdrop-filter:blur(2px);box-shadow:inset 0 1px 1px color-mix(in srgb,var(--sheet) 60%,transparent),inset 0 0 0 .5px color-mix(in srgb,var(--sheet) 40%,transparent)}
+.ws-folder-art{flex:none;width:34px;height:22px;display:inline-block;overflow:visible;transform:translateY(2px)}
+.ws-folder-art .fold-a,.ws-folder-art .fold-b{transform-box:fill-box;transform-origin:center}
+.ws-folder-art .fold-a{transform:rotate(-5deg)}
+.ws-folder-art .fold-b{transform:translateY(1px) rotate(3.5deg)}
 .ws-privacy,.ws-privacy>span,.ws-tools,.ws-missing>div,.ws-stats{display:flex;align-items:center}
 .ws-privacy{gap:10px 20px;flex-wrap:wrap;font-size:13px;color:var(--ws-text);margin-top:22px}
 .ws-privacy>span,.ws-privacy>strong{margin-right:auto;gap:6px;max-width:100%;overflow-wrap:anywhere}
@@ -145,6 +153,9 @@
  .ws-card-actions{gap:2px}.ws-day+.ws-day{margin-top:30px}
 }
 @media(max-width:590px){
+ .ws-folder-tabs [role=radio]{padding-inline:10px;gap:7px}
+ .ws-folder-tabs [role=radio]:not(:only-of-type){inline-size:calc(50% - 5px)}
+ .ws-folder{gap:6px}
  .ws-tiles{grid-template-columns:minmax(0,1fr)}
  .ws-account:has(.ws-user) .ws-compact-hide{display:none!important}
  .ws-main{padding-block:22px 64px}
@@ -168,9 +179,9 @@
 @media(prefers-reduced-motion:no-preference){
  @keyframes ws-underline{from{transform:scaleX(.65);opacity:0}}
  .ws-tabs a[aria-current]::after{animation:ws-underline .2s ease-out}
- .ws-folder-art i,.ws-folder-art b{transition:transform .2s var(--sn-ease)}
- .ws-folder-tabs [role=radio]:hover .ws-folder-art i{transform:translateY(-5px) rotate(-8deg)}
- .ws-folder-tabs [role=radio]:hover .ws-folder-art b{transform:translateY(-3px) rotate(5deg)}
+ .ws-folder-art .fold-a,.ws-folder-art .fold-b{transition:transform .2s var(--sn-ease)}
+ .ws-folder-tabs [role=radio]:hover .ws-folder-art .fold-a{transform:translateY(-4px) rotate(-8deg)}
+ .ws-folder-tabs [role=radio]:hover .ws-folder-art .fold-b{transform:translateY(-2px) rotate(5deg)}
  .ws-tabs a,.ws-mini{transition:background-color .18s,color .18s,border-color .18s,scale .18s var(--sn-ease)}
  .ws-mini:enabled:active,.ws-brand:active{scale:.97}
  .ws-collection,.ws-studio{animation:uc-show .2s ease-out}

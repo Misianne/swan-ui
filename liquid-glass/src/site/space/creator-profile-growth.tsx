@@ -1,5 +1,5 @@
-import { useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { GlassButton, GlassTabs } from '@/components/liquid-glass'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassTabs } from '@/components/liquid-glass'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { localizedPath, type Locale } from '../i18n'
 import { api, asResource, notifyPublication, type Desk, type Work } from './model'
@@ -573,7 +573,21 @@ export function ProfileGrowthCard({ locale, desk, data, reload, refresh, bio, se
     })
   }
 
-  function movePinned(index: number, delta: -1 | 1) {
+  // Reordering a keyed row can detach the focused button. Follow the same
+  // work, switching direction only when the move reached an endpoint.
+  const movedButton = useRef<HTMLButtonElement | null>(null)
+  useLayoutEffect(() => {
+    const button = movedButton.current
+    movedButton.current = null
+    if (!button?.isConnected) return
+    const enabled = 'button:not(:disabled):not([aria-disabled="true"])'
+    const target = button.matches(enabled) ? button :
+      button.closest('.cpg-order-actions')?.querySelector<HTMLButtonElement>(enabled)
+    target?.focus()
+  }, [pinned])
+
+  function movePinned(index: number, delta: -1 | 1, button: HTMLButtonElement) {
+    movedButton.current = button
     clearError()
     setPinned(current => {
       const target = index + delta
@@ -758,16 +772,20 @@ export function ProfileGrowthCard({ locale, desk, data, reload, refresh, bio, se
                 <bdi>{title}</bdi>
                 {selected ? <span className="cpg-work-order" aria-hidden><span>{index + 1}</span><Icon name="close" size={15}/></span> : <Icon name="new" size={16}/>}
               </button>
-              {selected && <div className="cpg-order-actions" role="group" aria-label={t.pinnedOrder}>
-                <button type="button" className="sn-button sn-icon sn-quiet" disabled={index === 0}
-                  aria-label={`${t.moveUp}: ${title}`} data-swan-hint={t.moveUp} onClick={() => movePinned(index, -1)}>
-                  <Icon name="back" size={16}/>
-                </button>
-                <button type="button" className="sn-button sn-icon sn-quiet" disabled={index === orderedPinned.length - 1}
-                  aria-label={`${t.moveDown}: ${title}`} data-swan-hint={t.moveDown} onClick={() => movePinned(index, 1)}>
-                  <Icon name="back" size={16}/>
-                </button>
-              </div>}
+              {selected && <GlassButtonGroup size="sm" tempo="quick" className="cpg-order-actions bg-surface text-foreground"
+                aria-label={`${t.pinnedOrder}: ${title}`}>
+                <GlassButtonGroupItem disabled={index === 0} className="cpg-up"
+                  aria-label={`${t.moveUp}: ${title}`} data-swan-hint={t.moveUp}
+                  onClick={event => movePinned(index, -1, event.currentTarget)}>
+                  <Icon name="down" size={17}/>
+                </GlassButtonGroupItem>
+                <GlassButtonGroupSeparator/>
+                <GlassButtonGroupItem disabled={index === orderedPinned.length - 1}
+                  aria-label={`${t.moveDown}: ${title}`} data-swan-hint={t.moveDown}
+                  onClick={event => movePinned(index, 1, event.currentTarget)}>
+                  <Icon name="down" size={17}/>
+                </GlassButtonGroupItem>
+              </GlassButtonGroup>}
             </li>
           })}
         </ol>}

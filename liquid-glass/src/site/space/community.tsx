@@ -92,14 +92,33 @@ function CommunityTabs({locale,section,pick}:{locale:Locale;section:CommunitySec
   </nav>
 }
 
+// History can restore a collection without remounting the community route.
+// Change the resource key so the previous snapshot stays hidden during validation.
+function useCreatorEpoch(viewer:string,active:boolean){
+  const [visit,setVisit]=useState(0)
+  useEffect(()=>{
+    if(!active)return
+    const refresh=()=>setVisit(n=>n+1)
+    const restore=(event:PageTransitionEvent)=>{if(event.persisted)refresh()}
+    window.addEventListener('popstate',refresh)
+    window.addEventListener('pageshow',restore)
+    return ()=>{
+      window.removeEventListener('popstate',refresh)
+      window.removeEventListener('pageshow',restore)
+    }
+  },[active])
+  return viewer+':'+visit
+}
+
 function CurationHub({locale,search}:{locale:Locale;search:Record<string,unknown>}){
   const t=words(locale)
   const account=useAccount()
   const userId=account.profile?.user.id||''
   const challenge=plain(search.challenge)
   const collections=!challenge&&search.tab!=='challenges'
-  const hub=useData<CommunityHub>('/api/creator?id=community',userId||'guest')
-  const network=useData<CommunityDesk>(userId?'/api/network':'',userId||'guest')
+  const visit=useCreatorEpoch(userId||'guest',collections)
+  const hub=useData<CommunityHub>('/api/creator?id=community',visit)
+  const network=useData<CommunityDesk>(userId?'/api/network':'',visit)
   const deskRequest=useData<{user:unknown}>('/api/desk?optional=1',userId||'guest')
   const desk=userId&&deskRequest.data?.user?deskRequest.data as unknown as Desk:null
   const reload=async()=>{
@@ -116,9 +135,9 @@ function CurationHub({locale,search}:{locale:Locale;search:Record<string,unknown
     </div>
     <CommunityTabs locale={locale} section={collections?'collections':'challenges'} pick={tab}/>
     {hub.failed?<Empty title={t.failed} text={t.retry} action={hub.retry}/>:
-      !hub.data?<div className="uc-pending" aria-busy>{t.loading}</div>:
       collections?<PublicCollections locale={locale} hub={hub.data} ownCollections={network.data?.collections}
           onEdit={()=>location.assign(dashboardPath(locale,'albums'))}/>:
+      !hub.data?<div className="uc-pending" aria-busy>{t.loading}</div>:
         <ChallengesBoard locale={locale} hub={hub.data} desk={desk} data={network.data||null} reload={reload}/>}
   </>
 }
@@ -157,7 +176,8 @@ function Discover({locale,search}:{locale:Locale;search:Record<string,unknown>})
     const next:Record<string,unknown>={...search,q:undefined,...delta}
     void navigate({to:'.',search:next,state:'q' in delta?{}:state,replace:true,resetScroll:false})
   }
-  const authorRequest=useData<GrowthPublicAuthor>(author?'/api/creator?id='+encodeURIComponent(author):'',account.profile?.user.id||'guest')
+  const visit=useCreatorEpoch(account.profile?.user.id||'guest',!!author)
+  const authorRequest=useData<GrowthPublicAuthor>(author?'/api/creator?id='+encodeURIComponent(author):'',visit)
   const album=plain(search.album)
   const selectedAlbum=authorRequest.data?.albums.find(a=>a.id===album)
   const ordered=selectedAlbum?.items
@@ -225,6 +245,9 @@ function Discover({locale,search}:{locale:Locale;search:Record<string,unknown>})
           onValueChange={value=>update({origin:value==='all'?undefined:value})}/>
       </div>}
     {status.failed?<Empty title={t.failed} text={t.retry} action={status.retry}/>:
+      author&&album&&!authorRequest.data?null:
+      author&&album&&!selectedAlbum?<Empty title={collectionWords(locale).unavailable} icon="albums"
+        text={collectionWords(locale).backToCreator} action={()=>update({album:undefined,kind:undefined,origin:undefined})}/>:
       !status.data?<div className="uc-pending" aria-busy>{t.loading}</div>:
         !!list.length?<div className="sw-grid uc-feed">
           {list.slice(0,limit).map((item,i)=><ResourceCard key={item.id} item={item} locale={locale} rank={hot?i+1:undefined}

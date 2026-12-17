@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassTabs } from '@/components/liquid-glass'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { PortalInput } from './portal'
@@ -17,7 +17,20 @@ function dayOf(timestamp:number) {
 }
 function Folder({index}:{index:number}) {
   const hue=[218,266,168,28,334,194][index%6]
-  return <span aria-hidden className="ws-folder-art" style={{'--tone':hue} as CSSProperties}><i/><b/></span>
+  const face=`hsl(${hue} 66% 61%)`
+  const paper=`hsl(${hue} 62% 92%)`
+  return <svg aria-hidden="true" focusable="false" className="ws-folder-art" viewBox="0 0 34 22" width="34" height="22">
+    <path d="M2 1.8C2 1 2.8.5 3.6.5H9.8c.8 0 1.5.3 2 .9l2.2 2.2H2Z" fill={face}/>
+    <rect x="1.5" y="3.6" width="31" height="16.9" rx="4" fill={face}/>
+    <g className="fold-a" transform="rotate(-5 17 11)">
+      <rect x="5" y="5" width="25" height="12.5" rx="2" fill="#ffffff" stroke={face} strokeOpacity=".45" strokeWidth=".8"/>
+    </g>
+    <g className="fold-b" transform="translate(0 1) rotate(3.5 17 12)">
+      <rect x="5.5" y="5.5" width="24" height="12.5" rx="2" fill={paper} stroke={face} strokeOpacity=".35" strokeWidth=".8"/>
+    </g>
+    <path d="M1 9.4C1 8.2 1.9 7.4 3.1 7.4H30.9c1.2 0 2.1.8 2.1 2v8.1c0 2-1.6 3.6-3.6 3.6H4.6C2.6 21.1 1 19.5 1 17.5Z" fill={face} fillOpacity=".8"/>
+    <path d="M4 9.2H30" stroke="#ffffff" strokeOpacity=".55" strokeWidth="1" strokeLinecap="round"/>
+  </svg>
 }
 
 // The archive row's second line: how many items a folder holds, in the tab's language.
@@ -58,6 +71,28 @@ export function Library({desk,recent,locale,patch,pending}:Props) {
   const [kind,filter]=useState<Filter>('all')
   const [q,query]=useState('')
   const [active,select]=useState('')
+  const dragStart=useRef<HTMLElement|null>(null)
+  // The horizontal glass lens tracks only X. For wrapped folders let the
+  // browser hit-test the release, keeping clicks and keyboard input native.
+  function beginFolderDrag(event:PointerEvent<HTMLDivElement>){
+    if(!event.isPrimary||event.button!==0)return
+    dragStart.current=null
+    const tab=(event.target as Element).closest<HTMLElement>('.ws-folder-tabs [role=radio]')
+    if(!tab||!tab.parentElement||tab.parentElement.clientHeight<2*tab.offsetHeight)return
+    event.stopPropagation()
+    dragStart.current=tab
+  }
+  function endFolderDrag(event:PointerEvent<HTMLDivElement>){
+    if(!event.isPrimary||event.button!==0)return
+    const start=dragStart.current
+    dragStart.current=null
+    if(!start)return
+    const tab=(event.target as Element).closest<HTMLElement>('.ws-folder-tabs [role=radio]')
+    if(tab&&tab!==start){
+      tab.focus()
+      tab.click()
+    }
+  }
   const [modal,open]=useState<Modal>()
   const [error,say]=useState('')
   const [name,type]=useState('')
@@ -136,7 +171,7 @@ export function Library({desk,recent,locale,patch,pending}:Props) {
   },[pending,patch,dialog,choose,locale,t.failed])
   const changed=!!q||kind!=='all'||!!active
   return <section className="ws-collection" aria-label={recent?t.recent:t.saved}>
-    {!recent&&<div className="ws-folders">
+    {!recent&&<div className="ws-folders" onPointerDownCapture={beginFolderDrag} onPointerUpCapture={endFolderDrag}>
       <GlassTabs size="lg" className="ws-folder-tabs" aria-label={t.folder} options={folders}
         value={folder?.id||(active==='free'&&desk.folders.length?'free':'all')} onValueChange={id=>choose(id==='all'?'':id)}/>
       <GlassButton className="ws-create" onClick={()=>dialog({action:'newFolder'})} icon={<Icon name="new"/>} iconPosition="start">{t.newFolder}</GlassButton>

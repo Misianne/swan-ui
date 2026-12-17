@@ -420,7 +420,8 @@ export class ApiClient {
       throw new CliError('API_UNREACHABLE', 'API is unavailable. Check the configured URL and network.', 4)
     }
     const contentType = response.headers.get('content-type') || ''
-    if (!new RegExp(`^${type.split('/')[0] === 'application' ? 'application/json' : 'text/plain'}\\b`, 'i').test(contentType)) {
+    // File downloads return JSON errors even though successful responses are text.
+    if (response.ok && contentType.split(';', 1)[0].trim().toLowerCase() !== type) {
       throw new CliError('INVALID_RESPONSE', 'API returned an unexpected content type.', 4)
     }
     let bytes

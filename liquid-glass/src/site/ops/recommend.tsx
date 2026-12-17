@@ -1,4 +1,4 @@
-import {memo,useRef,useState} from 'react'
+import {memo,useEffect,useId,useRef,useState} from 'react'
 import {GlassButton,GlassButtonGroup,GlassButtonGroupItem,GlassButtonGroupSeparator,GlassTabs} from '@/components/liquid-glass'
 import {SwanSelect} from '../controls/choice'
 import {Icon} from '../space/controls'
@@ -16,6 +16,44 @@ type Policy={version:number;strict:boolean;window:number}
 type Data={settings:Policy;pool:{eligible:number;fresh:number;needsReview:number};current:Resource|null;results:Resource[];items:Pick[];excluded:Resource[];unavailable:string[]}
 type Action='restore'|'hide'|'pin'
 type Mode='current'|'pin'|'review'
+type FocusSource='list'|'paused'
+type FocusPlan={after:Data|null;candidates:string[];origin:HTMLElement|null}
+
+function rowIds(prefix:string,itemId:string){
+  return [prefix+'-item-'+itemId,prefix+'-hide-'+itemId]
+}
+
+function buildFocusCandidates(
+  action:Action,target:string,source:FocusSource,items:Pick[],pausedIds:string[],prefix:string
+){
+  const list:string[]=[]
+  const push=(...ids:string[])=>{for(const entry of ids)if(!list.includes(entry))list.push(entry)}
+  if(source==='list'){
+    const index=items.findIndex(entry=>entry.id===target)
+    if(action==='pin'||action==='restore')push(...rowIds(prefix,target))
+    if(index>=0){
+      const next=items[index+1]
+      const prev=items[index-1]
+      if(next)push(...rowIds(prefix,next.id))
+      if(prev)push(...rowIds(prefix,prev.id))
+    }
+    for(const entry of items)if(entry.id!==target)push(...rowIds(prefix,entry.id))
+    if(action==='hide')push(prefix+'-paused-'+target)
+  }else{
+    const index=pausedIds.indexOf(target)
+    if(index>=0){
+      const next=pausedIds[index+1]
+      const prev=pausedIds[index-1]
+      if(next)push(prefix+'-paused-'+next)
+      if(prev)push(prefix+'-paused-'+prev)
+    }
+    for(const key of pausedIds)if(key!==target)push(prefix+'-paused-'+key)
+    push(...rowIds(prefix,target))
+    for(const entry of items)push(...rowIds(prefix,entry.id))
+  }
+  push(prefix+'-root')
+  return list
+}
 function Tagline({item}:{item:Resource}){
   return <span className="rc-title"><strong><bdi>{item.title}</bdi></strong>
     <small><bdi>{item.author||item.source}</bdi> · {item.category}{item.issue&&' · '+problems[item.issue]}</small></span>
@@ -117,7 +155,11 @@ export function Recommendations(props:Management){
   const [id,set]=useState('')
   const [mode,open]=useState<Mode|null>(null)
   const [reason,expand]=useState('')
+  const [pending,setPending]=useState<{action:Action;target:string}|null>(null)
+  const focusPrefix=useId()
   const opener=useRef<HTMLElement>(null)
+  const locking=useRef(false)
+  const [focusPlan,setFocusPlan]=useState<FocusPlan|null>(null)
   const toggle=(next:Mode,button:HTMLElement)=>{
     opener.current=button
     open(mode===next?null:next)
@@ -126,21 +168,73 @@ export function Recommendations(props:Management){
   const {data,busy,submit,issue,wait,retry}=useDesk<Data>(props,'recommend',id?'?id='+encodeURIComponent(id):'')
   const access=useData<{self:{owner:boolean;permissions:string[]}}>('/api/admin/roles?view=self',props.refresh)
   const canManage=props.owner||!!access.data?.self.permissions.includes('recommend.manage')
+  useEffect(()=>{
+    const plan=focusPlan
+    if(!plan||!data||pending||data===plan.after)return
+    const frame=requestAnimationFrame(()=>{
+      setFocusPlan(null)
+      const active=document.activeElement
+      const lost=!active||active===document.body||active===document.documentElement||
+        ('isConnected' in active&&!active.isConnected)||active===plan.origin||
+        Boolean((active as HTMLButtonElement).disabled)
+      if(!lost)return
+      for(const candidate of plan.candidates){
+        const el=document.getElementById(candidate) as HTMLButtonElement|null
+        if(el&&!el.disabled){
+          // A restored or pinned item can move several screens away.
+          el.focus()
+          return
+        }
+      }
+    })
+    return ()=>cancelAnimationFrame(frame)
+  },[data,focusPlan,pending])
   if(!data)return wait
   const {settings,current,items,excluded,unavailable,pool}=data
   const version=settings.version
-  const update=(action:Action,target:string)=>void submit({action,id:current?.id,target,version},
-    {pin:'已置顶，详情页同步更新',restore:'已恢复自动推荐',hide:'本页已排除该项'}[action],mode?close:undefined)
+  const pausedIds=[...excluded.map(r=>r.id),...unavailable]
+  // The PATCH resolves before useDesk receives the refreshed list and version.
+  const working=busy||!!pending||focusPlan?.after===data
+  const update=(action:Action,target:string,source?:FocusSource,origin:HTMLElement|null=null)=>{
+    if(working||locking.current)return
+    locking.current=true
+    setPending({action,target})
+    const candidates=source?buildFocusCandidates(action,target,source,items,pausedIds,focusPrefix):[focusPrefix+'-add',focusPrefix+'-root']
+    let saved=false
+    void Promise.resolve(submit(
+      {action,id:current?.id,target,version},
+      {pin:'已置顶，详情页同步更新',restore:'已恢复自动推荐',hide:'本页已排除该项'}[action],
+      ()=>{
+        saved=true
+        if(mode)open(null)
+        setFocusPlan({after:data,candidates,origin})
+      },
+    )).finally(()=>{
+      locking.current=false
+      if(!saved&&origin)setFocusPlan({after:null,candidates:[origin.id],origin})
+      setPending(null)
+    })
+  }
   const pinned=items.filter(r=>r.reason==='pin').length
-  const reset=(item:string)=><button className="pm-link" disabled={busy} onClick={()=>update('restore',item)}>恢复自动</button>
+  const isPending=(action:Action,target:string)=>pending?.action===action&&pending.target===target
+  const reset=(item:string,title:string,source:FocusSource)=><button
+    type="button"
+    id={focusPrefix+(source==='list'?'-item-':'-paused-')+item}
+    className="rc-action rc-action-restore"
+    aria-label={'恢复自动 · '+title}
+    aria-busy={isPending('restore',item)||undefined}
+    disabled={working}
+    onClick={e=>update('restore',item,source,e.currentTarget)}>
+    <Icon name="recent" size={13}/>恢复自动
+  </button>
   const resource=<>
     <i><Icon name="works" size={19}/></i>
     {current?<Tagline item={current}/>:<span>请选择资源</span>}
     <span className="rc-change">切换资源 <Icon name="down" size={14}/></span>
   </>
   return <div className="pm-stack rc-panel">
-    <RuleBar key={settings.window+'-'+settings.strict} policy={settings} busy={busy} canManage={canManage} save={(window,strict)=>void submit({action:'policy',window,strict,version},'全站推荐策略已更新')}/>
-    {issue&&<div className="rc-retry">{issue}<button className="pm-link" onClick={retry}>刷新</button></div>}
+    <RuleBar key={settings.window+'-'+settings.strict} policy={settings} busy={working} canManage={canManage} save={(window,strict)=>void submit({action:'policy',window,strict,version},'全站推荐策略已更新')}/>
+    {issue&&<div className="rc-retry">{issue}<button type="button" className="pm-link" onClick={retry}>刷新</button></div>}
     <div className="pm-panel rc-board">
       <div className="rc-section">
         <div><h3>详情页推荐</h3><p>每页最多 6 项，可置顶 3 项。排除只对当前详情页生效。</p></div>
@@ -150,26 +244,26 @@ export function Recommendations(props:Management){
         <span>自动推荐候选 <b>{pool.eligible.toLocaleString('zh-CN')}</b></span>
         {settings.window>0&&<span>近 {settings.window} 天上新 <b>{pool.fresh.toLocaleString('zh-CN')}</b></span>}
         {pool.needsReview>0&&<GlassButton size="sm" tempo="quick" material="tinted" className="bg-surface text-foreground"
-          disabled={busy} aria-expanded={mode==='review'} onClick={e=>toggle('review',e.currentTarget)}>预览待检查 · {pool.needsReview}</GlassButton>}
+          disabled={working} aria-expanded={mode==='review'} onClick={e=>toggle('review',e.currentTarget)}>预览待检查 · {pool.needsReview}</GlassButton>}
       </div>
       <div className="rc-lineage">
-        {canManage?<GlassButtonGroup className="ops-toolbar bg-surface text-foreground rounded-[18px]" size="sm" tempo="quick" aria-label="推荐资源" disabled={busy}>
-          <GlassButtonGroupItem className="rc-root" onClick={e=>toggle('current',e.currentTarget)} aria-expanded={mode==='current'}>
+        {canManage?<GlassButtonGroup className="ops-toolbar bg-surface text-foreground rounded-[18px]" size="sm" tempo="quick" aria-label="推荐资源" disabled={working}>
+          <GlassButtonGroupItem id={focusPrefix+'-root'} className="rc-root" onClick={e=>toggle('current',e.currentTarget)} aria-expanded={mode==='current'}>
             {resource}
           </GlassButtonGroupItem>
           <GlassButtonGroupSeparator/>
-          <GlassButtonGroupItem className="rc-pin pm-confirm" disabled={!current||pinned>=3} aria-expanded={mode==='pin'}
+          <GlassButtonGroupItem id={focusPrefix+'-add'} className="rc-pin pm-confirm" disabled={!current||pinned>=3} aria-expanded={mode==='pin'}
             onClick={e=>toggle('pin',e.currentTarget)}>添加置顶 <span>{pinned}/3</span></GlassButtonGroupItem>
-        </GlassButtonGroup>:<GlassButton className="rc-root bg-surface text-foreground rounded-[18px]" size="sm" tempo="quick" material="tinted"
+        </GlassButtonGroup>:<GlassButton id={focusPrefix+'-root'} className="rc-root bg-surface text-foreground rounded-[18px]" size="sm" tempo="quick" material="tinted"
           onClick={e=>toggle('current',e.currentTarget)} aria-expanded={mode==='current'}>{resource}</GlassButton>}
       </div>
-      {mode&&<Finder key={mode} mode={mode} disabled={busy} selected={current?.id||''} close={close} choose={r=>{
+      {mode&&<Finder key={mode} mode={mode} disabled={working} selected={current?.id||''} close={close} choose={r=>{
         if(mode==='pin')update('pin',r.id)
-        else{set(r.id);close();expand('')}
+        else{setFocusPlan(null);set(r.id);close();expand('')}
       }}/>}
       {current?.issue&&<p className="rc-hint">上次预览检查发现「{problems[current.issue]}」。已暂停自动推荐此资源，重新渲染通过后会自动恢复。</p>}
       <div className="rc-list">
-        {items.map((item,i)=><div key={item.id} className="rc-record">
+        {items.map((item,i)=><div key={item.id} className="rc-record" data-pinned={item.reason==='pin'||undefined}>
           <span className="rc-rank" data-pin={item.reason==='pin'||undefined}>{item.reason==='pin'?<Icon name="pin" size={15}/>:String(i+1).padStart(2,'0')}</span>
           <a href={item.path} target="_blank" rel="noreferrer"><Tagline item={item}/></a>
           <div className="rc-reasons">
@@ -178,9 +272,31 @@ export function Recommendations(props:Management){
               <Pill tone={item.reason==='pin'?'open':'quiet'}>{reasons[item.reason]} <Icon name="down" size={11}/></Pill>
             </button>
             {item.fresh&&<Pill tone="ok">新作</Pill>}{item.featured&&<Pill tone="open">精选</Pill>}</div>
-          {canManage&&<div className="rc-commands">
-            {item.reason==='pin'?reset(item.id):<button className="pm-link" disabled={busy||pinned>=3} onClick={()=>update('pin',item.id)}>置顶</button>}
-            <button disabled={busy} onClick={()=>update('hide',item.id)}>排除</button>
+          {canManage&&<div className="rc-commands" role="group" aria-label={'推荐操作 · '+item.title}>
+            <div className="rc-commands-order">
+              {item.reason==='pin'?reset(item.id,item.title,'list'):<button
+                type="button"
+                id={focusPrefix+'-item-'+item.id}
+                className="rc-action rc-action-pin"
+                aria-label={'置顶 · '+item.title}
+                aria-busy={isPending('pin',item.id)||undefined}
+                title={pinned>=3?'已置顶 3 项，可先恢复自动再置顶':undefined}
+                disabled={working||pinned>=3}
+                onClick={e=>update('pin',item.id,'list',e.currentTarget)}>
+                <Icon name="pin" size={13}/>置顶
+              </button>}
+            </div>
+            <span className="rc-commands-sep" aria-hidden="true"/>
+            <button
+              type="button"
+              id={focusPrefix+'-hide-'+item.id}
+              className="rc-action rc-action-hide"
+              aria-label={'排除 · '+item.title}
+              aria-busy={isPending('hide',item.id)||undefined}
+              disabled={working}
+              onClick={e=>update('hide',item.id,'list',e.currentTarget)}>
+              <Icon name="close" size={13}/>排除
+            </button>
           </div>}
           {reason===item.id&&<div className="rc-signal">
             {item.reason==='pin'?<span>由运营手动置顶，优先于自动排序。{item.issue?'本条预览待检查。':''}</span>:
@@ -194,8 +310,8 @@ export function Recommendations(props:Management){
     </div>
     {(!!excluded.length||!!unavailable.length)&&<div className="pm-panel rc-paused">
       <h3>已排除与暂不可用</h3>
-      {excluded.map(r=><div key={r.id}><Tagline item={r}/>{canManage&&reset(r.id)}</div>)}
-      {unavailable.map(k=><div key={k}><span>已停用 · <bdi>{k}</bdi></span>{canManage&&reset(k)}</div>)}
+      {excluded.map(r=><div key={r.id} className="rc-paused-row"><Tagline item={r}/>{canManage&&reset(r.id,r.title,'paused')}</div>)}
+      {unavailable.map(k=><div key={k} className="rc-paused-row"><span className="rc-paused-label">已停用 · <bdi>{k}</bdi></span>{canManage&&reset(k,k,'paused')}</div>)}
     </div>}
   </div>
 }
