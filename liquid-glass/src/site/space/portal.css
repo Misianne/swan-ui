@@ -134,6 +134,8 @@
 .sp-inbox [data-unread=true] .sp-sign{color:var(--kind-improved)}
 .sp-inbox [data-unread=false] .sp-row b{font-weight:500;color:var(--sp-dim)}
 .sp-inbox article button:hover b{color:var(--kind-improved)}
+.sp-inbox article button:focus-visible{outline:2px solid var(--kind-improved);outline-offset:2px;border-radius:8px}
+.sp-inbox article button[aria-disabled=true]{opacity:.6;cursor:wait}
 /* The same optical field is used across public profiles and their editor. */
 .sp-banner{--ink:#164cdf;--haze:#94d6ff;--pearl:#dedaff;isolation:isolate;position:relative;overflow:hidden;background:radial-gradient(ellipse 90% 140% at 110% 100%,var(--pearl),transparent 54%),radial-gradient(ellipse 74% 190% at 20% 130%,var(--haze),transparent 76%),linear-gradient(115deg,var(--ink) 12%,var(--haze) 133%)}
 .sp-banner[data-tone=night]{--ink:#091638;--haze:#164adb;--pearl:#66fff4}
