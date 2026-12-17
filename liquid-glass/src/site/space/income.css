@@ -114,7 +114,8 @@
 .earn-equation {border-bottom: 1px solid var(--e-edge);margin-block: -5px 0;font-size: 13px}
 .earn summary {cursor: pointer;list-style: none}
 .earn summary::-webkit-details-marker {display: none}
-.earn :is(summary, .earn-series):focus-visible {outline: 2px solid var(--ring);outline-offset: 2px;border-radius: 6px}
+.earn :is(summary, .earn-series, .earn-reset):focus-visible {outline: 2px solid var(--ring);outline-offset: 2px;border-radius: 6px}
+.earn .earn-reset:focus-visible {border-radius: 999px}
 .earn-equation summary {justify-content: space-between; padding: 5px 3px 16px;font-weight: 550}
 .earn-equation summary span+span {color: var(--sn-blue)}
 .earn-equation[open] summary span+span svg,.earn-item[open] .earn-more {transform: rotate(180deg)}
@@ -128,8 +129,32 @@
 .earn-equation p {font-size: 12px; color: var(--muted-foreground);margin: 12px 4px 15px}
 .earn-personal {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;color:var(--muted-foreground);padding:12px 4px;border-top:1px dashed var(--e-edge)}
 .earn-personal strong {font-weight:600;color:var(--foreground);margin-inline:5px}
+.earn-flow {position: relative}
 .earn-flow .earn-top {justify-content: start}
+.earn-meta {display: flex;align-items: center;flex-wrap: wrap;gap: 4px 10px;min-width: 0}
 .earn-calendar,.earn-ledger small {font-size: 12px;color: var(--muted-foreground)}
+.earn-calendar[data-selected=true] {color: var(--foreground);font-weight: 560}
+.earn-reset {
+  font-size: 12px;
+  line-height: 1.35;
+  padding: 3px 9px;
+  min-height: 26px;
+  border-radius: 999px;
+  background: var(--sp-soft);
+  text-decoration: none;
+}
+.earn-reset:enabled:hover {
+  text-decoration: none;
+  background: color-mix(in srgb, var(--sp-blue) 14%, transparent);
+}
+.earn-live {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .earn-flow .earn-period {max-width:100%;margin-inline-start:auto}
 .earn-legend {display:flex;flex-wrap:wrap;gap: 6px 24px;font-size: 13px;margin: 12px 0 20px}
 .earn-legend dt {display: block}
@@ -145,12 +170,24 @@
   font-size: 12px;
 }
 .earn-scale {display:flex;flex-direction:column;justify-content:space-between;align-items:end;line-height:1;margin-block:-6px}
-.earn-series {display: flex; position:relative;cursor: crosshair;touch-action: pan-y;min-width:0}
+.earn-series {display: flex; position:relative;cursor: crosshair;touch-action: pan-y;min-width:0;-webkit-tap-highlight-color: transparent}
 .earn-series::before,.earn-series::after {content: "";position: absolute;inset: 0;pointer-events:none;border-top:1px dashed var(--e-edge)}
 .earn-series::before {border-bottom:1px solid var(--e-edge)}
 .earn-series::after {top:50%}
 .earn-group {flex:1;display:flex;align-items:end;justify-content:center;gap:min(.45cqi,5px);position:relative;min-width:0}
-.earn-group[data-active=true] {background: var(--sp-soft);border-radius:4px}
+.earn-group[data-active=true] {background: color-mix(in srgb, var(--sp-blue) 12%, transparent);border-radius:4px}
+.earn-group[data-active=true]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto;
+  left: 50%;
+  width: 1.5px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--sp-blue) 45%, transparent);
+  pointer-events: none;
+}
+.earn-group[data-active=true] small {color: var(--foreground);font-weight: 560}
 .earn-group i {display: block; flex:0 1 19%;max-width:22px;border-radius:5px 5px 0 0;background:var(--tone);z-index:1}
 .earn-group i[data-flow=sale] {background:linear-gradient(to top, var(--tone),#20caa4)}
 .earn-group i[data-flow=cost] {background:linear-gradient(to top, var(--tone),#ff9a5d)}
@@ -227,4 +264,20 @@
   .earn-split dd {font-size:15px}
   .earn-cta .sp-group>button {font-size:12px;padding-inline:8px}
   .earn-plot[data-count="90"] .earn-group i {border-radius:0}
+}
+@media (hover: hover) {
+  .earn-group:hover:not([data-active=true]) {background: color-mix(in srgb, var(--foreground) 4%, transparent);border-radius: 4px}
+}
+@media (pointer: coarse) {
+  .earn-series {cursor: pointer}
+  .earn-reset {min-height: 32px;padding-inline: 10px}
+}
+@media (prefers-reduced-motion: no-preference) {
+  .earn-group, .earn-reset {transition: background-color .16s, color .16s}
+}
+@media (forced-colors: active) {
+  .earn-group[data-active=true] {outline: 2px solid Highlight;outline-offset: -1px}
+  .earn-group[data-active=true]::before {background: Highlight}
+  .earn-group i {background: CanvasText;forced-color-adjust: none}
+  .earn-reset {border: 1px solid ButtonText}
 }
