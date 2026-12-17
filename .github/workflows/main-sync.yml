@@ -1,0 +1,47 @@
+name: 主线同步与协作提醒
+on:
+  push:
+    branches: [main]
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft, closed]
+  workflow_run:
+    workflows: ['Swan UI checks']
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sync:
+    if: >-
+      github.repository == 'ithtelab/swan-ui' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-latest
+    # Only eligible jobs join this group. Every run reconciles the entire queue.
+    concurrency:
+      group: swan-main-sync
+      cancel-in-progress: false
+    timeout-minutes: 9
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      # Metadata only. Never check out PR refs or consume artifacts, caches or commands from a PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: tools/main-sync.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: 核对主线、文件交集和最新提交的检查
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/main-sync.mjs

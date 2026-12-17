@@ -3,11 +3,16 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { startDemo } from '../prototype/demo/admin.mjs'
 import { devReady } from './dev-ready.mjs'
+import { checkMain } from './sync.mjs'
 
 const root = resolve(import.meta.dirname, '../liquid-glass')
 const host = '127.0.0.1'
 const port = 4173
 const origin = 'http://' + host + ':' + port
+void checkMain().then(
+  message => console.log('[sync] ' + message),
+  error => console.warn('[sync] 未能检查官方 main。' + error.message + ' 可继续本地开发。'),
+)
 process.chdir(root)
 // Resolve the web project's own Vite, independently of global installations.
 const web = createRequire(resolve(root, 'package.json'))

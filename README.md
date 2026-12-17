@@ -78,6 +78,8 @@ pnpm --dir liquid-glass install --frozen-lockfile --ignore-scripts
 node tools/dev.mjs
 ```
 
+**已有本地仓库？** 开工前运行 `npm run sync`，只想查看差距可用 `npm run sync:check`。[旧克隆首次更新与冲突处理](docs/develop.md) · [PR 自动同步与标签说明](docs/actions.md)
+
 打开 [首页](http://127.0.0.1:4173/) · [创作工作台](http://127.0.0.1:4173/dashboard) · [运营后台](http://127.0.0.1:4173/admin)。前端支持热更新。临时演示数据会在重启后重置，普通窗口和无痕窗口可以分别体验两种身份。
 
 <details>

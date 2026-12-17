@@ -4,6 +4,36 @@
 
 开发服务会同时启动前端和带模拟数据的 API。可以直接试用创作者工作台与管理后台，无需注册、配置邮件或导入数据库。
 
+## 每次动工前
+
+在仓库根目录使用 Node.js 24 和 Git 2.38 或更新版本。先确认 [Issue 已指派给你](actions.md)，再从最新主线新建任务分支。
+
+```sh
+git switch main
+npm run sync
+git switch -c feat/123-example
+```
+
+用实际任务编号和名称替换示例。继续已有任务时，直接在原分支运行 `npm run sync`。第一次推送使用 `git push -u origin HEAD`，以便下次同时检查同名远端分支。只有在确认 origin 指向自己的 Fork 或可写仓库后才推送。
+
+| 命令 | 实际行为 |
+| --- | --- |
+| `npm run sync:check` | 只读查询官方 main。本地已有相关历史时显示落后提交数，历史不足时提示同步。 |
+| `npm run sync` | 获取官方 main。本地 main 只做快进，功能分支先检查同名跟踪分支并预检冲突，必要时生成本地合并提交。锁文件变化时提示安装命令。不自动安装、推送、暂存或强制重置。 |
+| `npm run dev` | 与 `node tools/dev.mjs` 相同。开发启动时异步检查，超时或离线可继续开发。 |
+
+**旧克隆没有这些命令**　先保存工作，用 `git status` 确认干净，再运行以下一次性更新。该方式也适用于只有 Fork 的克隆。
+
+```sh
+git switch main
+git fetch https://github.com/ithtelab/swan-ui.git main
+git merge --ff-only FETCH_HEAD
+```
+
+**同步停下时**　检查 `git status` 和 `git branch -vv`。先提交或备份本地改动，包括未跟踪文件。浅克隆需先补齐历史。若本地 main 已分叉，请先保留自己的提交并人工核对差异。
+
+功能分支与云端分叉时，先确认跟踪关系，运行 `git fetch` 和 `git merge '@{upstream}'`。与主线冲突时，在干净的功能分支执行上面的 fetch 命令，再执行 `git merge FETCH_HEAD`。逐项处理冲突并测试后用 `git add` 和 `git merge --continue` 完成，也可用 `git merge --abort` 取消正在进行的合并。最后重新执行 `npm run sync`，检查结果后再推送。已合并的旧分支无需继续同步。
+
 ## 首次启动
 
 准备 Git、Node.js 24.16 或同系列更新版本、npm 和 pnpm 10.8.1。准备提交改动时，请先 [Fork 仓库](https://github.com/ithtelab/swan-ui/fork)，将下面的克隆地址换成自己的 Fork。

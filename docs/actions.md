@@ -11,9 +11,23 @@
 
 ### 我和其他人同时接了同一个任务
 
-同一 Issue 内按留言编号顺序处理。已有负责人会保留。可以先和对方协商分工，或选其他任务。需要拆分时，先开独立 Issue，写清边界并认领。**机器人不会替你指派别人、批准 PR 或合并代码。**
+同一 Issue 内按留言编号顺序处理。已有负责人会保留。可以先和对方协商分工，或选其他任务。需要拆分时，先开独立 Issue，写清边界并认领。**机器人不会替你指派别人、批准 PR 或将代码合入 main。**
 
-使用自己的 GitHub 账号在网页上新发一条纯文本评论。说明另发，别加引用、代码块、缩进、用户名或标点。编辑旧留言、应用代发、机器人、PR 留言、关闭或锁定的任务都不处理。已有任务不需要重新认领。
+使用自己的 GitHub 账号在网页上新发一条纯文本评论。说明另发，别加引用、代码块、缩进、用户名或标点。用户通过应用代发的完整指令只收到网页操作提示。编辑旧留言、机器人、PR 留言、关闭或锁定的任务都不处理。已有任务不需要重新认领。
+
+### 主线更新后
+
+开工前和推送前在仓库根目录运行 `npm run sync`。[本地同步指南](develop.md)包含旧克隆、Fork 和冲突处理步骤。
+
+主线推送或 PR 状态变化后，[协作机器人](../.github/workflows/main-sync.yml)检查所有目标为 main 的开放 PR。没有冲突且有权限时，通过 GitHub 将 main 合入已就绪的工作分支。草稿、默认分支和未授权的 Fork 由作者更新。勾选允许维护者修改也不保证机器人有 Fork 写权限。
+
+| 标签 | 处理方式 |
+| --- | --- |
+| `needs-sync` | 查看机器人留言。必要时点击 **Update branch**，或在本地同步、测试、推送。 |
+| `sync-conflict` | 在本地人工解决冲突。机器人不会强推。 |
+| `overlap` | 另一份 PR 改动了相同路径，含重命名前的文件。先对照两份实现，保留合适的改动。 |
+
+同一条机器人留言会随状态更新。看 **Checks** 时核对最新提交号。GitHub 可能要求有写权限的维护者检查代码并点击 **Approve workflows to run** 才运行自动同步后的 PR 检查。[触发规则](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)由 GitHub 控制。检查和代码审核分别完成，更新可能使原审批失效。
 
 ### 没看到回复
 
@@ -51,6 +65,6 @@ go -C tools/pilot/gallery vet ./...
 
 ### 维护者须知
 
-- 仅[任务认领](../.github/workflows/issue-claim.yml)使用 `issues: write`。工作流从默认分支读取已审核脚本，无依赖安装，不运行投稿代码。PR 检查维持只读。需要暂停认领时，在该工作流菜单选择 **Disable workflow**，暂时由维护者手动指派。
+- [任务认领](../.github/workflows/issue-claim.yml)与主线同步分开运行。同步任务使用默认分支脚本和临时令牌，只读检查记录，写入标签、留言和 [PR 分支更新](https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request-branch)。不检出投稿代码。普通 PR 检查维持只读。需要重试同步时，在 Actions 选择“主线同步与协作提醒”，从 main 运行。可分别使用 **Disable workflow** 暂停。
 - [容器演练](../.github/workflows/swan-production.yml)支持手动运行。主仓库发布非预发布版 Release，或 main 改动 Dockerfile、Compose、Caddyfile、打包或发布校验脚本、演练配置时自动运行。普通推送标签不触发。使用示例域名与临时环境检查归档、代理配置、容器健康、启动及静态链接。不会推送镜像、发布网站或申请证书。
 - GitHub 对 [Issue 评论事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment)、[排队与并发](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) 和 [指派权限](https://docs.github.com/en/rest/issues/assignees) 的说明可用于排查异常。
