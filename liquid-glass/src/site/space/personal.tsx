@@ -1,6 +1,7 @@
 import { SwanSelect } from '@/site/controls/choice'
 import { GlassButton, GlassTabs } from '@/components/liquid-glass'
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { inboxCopy } from './inbox-copy'
 import { localizedPath } from '../i18n'
 import { api, useData } from './model'
 import { copyFor } from './lex'
@@ -106,28 +107,54 @@ function Inbox({locale,desk,refresh}:Area){
   const [filter,set]=useState('all')
   const {run,busy,message}=useTask(locale)
   const w=words(locale),t=copyFor(locale)
+  const copy=inboxCopy[locale]
+  const root=useRef<HTMLDivElement>(null)
+  const pending=useRef<{source:Element;index:number;filter:string}|null>(null)
+  useLayoutEffect(()=>{
+    const move=pending.current
+    if(!move)return
+    pending.current=null
+    if(!root.current||move.filter!==filter)return
+    // Don't steal focus if the user moved on while the request was in flight.
+    if(document.activeElement!==move.source&&document.activeElement!==document.body)return
+    const rows=root.current.querySelectorAll<HTMLButtonElement>('article > button:first-of-type')
+    const target=rows[Math.min(move.index,rows.length-1)]??
+      root.current.querySelector<HTMLElement>('.ws-inbox-tabs [aria-checked="true"]')
+    target?.focus()
+  },[data,filter])
   if(!data)return <State locale={locale} {...status}/>
   const items=data.items.filter(item=>filter==='all'||(filter==='new'?!item.opened:item.kind===filter))
+  const hasUnread=data.items.some(item=>!item.opened)
+  const empty=!data.items.length?copy.empty:filter==='new'?copy.unread:copy.type
+  function showAll(){
+    if(document.activeElement)pending.current={source:document.activeElement,index:-1,filter:'all'}
+    set('all')
+  }
   const labels={all:w.all,new:t.unread,review:t.review,follow:t.followNews,feedback:t.feedback,case:t.rights,order:t.order,account:t.account}
-  const update=(action:string,id?:number,path?:string)=>void run(async()=>{
+  const update=(action:'read'|'readAll'|'delete',id?:number,path?:string)=>void run(async()=>{
+    const source=document.activeElement
     await api('/api/inbox',{action,id},desk.user.id)
+    if(source&&!path&&(action!=='read'||filter==='new')){
+      pending.current={source,index:items.findIndex(item=>item.id===id),filter}
+    }
     status.retry()
     await refresh()
     if(path)location.assign(path.startsWith('/')?localizedPath(path,locale):path)
   })
-  return <div className="sp-inbox">
+  return <div className="sp-inbox" ref={root}>
     <div className="sp-flex"><div className="ws-inbox-tabs">
       <GlassTabs size="sm" aria-label={t.inbox} value={filter} onValueChange={set}
         options={Object.entries(labels).filter(([key])=>key!=='order'||desk.access.demo).map(([value,label])=>({value,label}))}/>
       </div>
-      <GlassButton size="sm" className="ws-inbox-read" disabled={busy||!data.items.some(x=>!x.opened)}
+      <GlassButton size="sm" className="ws-inbox-read" disabled={!hasUnread} aria-disabled={busy||!hasUnread}
         icon={<Icon name="check"/>} iconPosition="start" onClick={()=>update('readAll')}>{t.allRead}</GlassButton></div>
     {message}
-    {!items.length?<Empty title={t.clear} icon="inbox" text={w.browse} action={()=>location.assign(localizedPath('/community',locale))}/>:
+    {!items.length?<Empty title={empty} icon="inbox" text={filter==='all'?w.browse:copy.back}
+      action={filter==='all'?()=>location.assign(localizedPath('/community',locale)):showAll}/>:
       <div className="sp-panel">{items.map(m=><article key={m.id} data-unread={!m.opened}>
         <span className="sp-sign"><Icon name={m.kind==='follow'?'network':m.kind==='order'?'wallet':m.kind==='case'?'rights':m.kind==='review'?'works':m.kind==='feedback'?'feedback':'security'} size={19}/></span>
-        <button disabled={busy} onClick={()=>update('read',m.id,m.target)}><Row title={m.label} info={m.text}/><small><time dateTime={new Date(m.sent).toISOString()}>{shortDate(m.sent,locale)}</time></small></button>
-        <button className="ws-mini" disabled={busy} aria-label={w.remove} onClick={()=>update('delete',m.id)}><Icon name="close"/></button>
+        <button aria-disabled={busy} onClick={()=>update('read',m.id,m.target)}><Row title={m.label} info={m.text}/><small><time dateTime={new Date(m.sent).toISOString()}>{shortDate(m.sent,locale)}</time></small></button>
+        <button className="ws-mini" aria-disabled={busy} aria-label={`${w.remove}: ${m.label}`} onClick={()=>update('delete',m.id)}><Icon name="close"/></button>
       </article>)}</div>}
   </div>
 }
