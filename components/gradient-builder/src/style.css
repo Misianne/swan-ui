@@ -1,0 +1,625 @@
+.swan-gradient-builder {
+  --sgb-paper: #fffdf8;
+  --sgb-ink: #1b1a22;
+  --sgb-muted: #575463;
+  --sgb-line: #ddd7cc;
+  --sgb-edge: #857f75;
+  --sgb-wash: #f3efe7;
+  --sgb-field: #ffffff;
+  --sgb-accent: #5b21b6;
+  --sgb-on-accent: #ffffff;
+  --sgb-focus: #1d4ed8;
+  --sgb-danger: #b91c1c;
+  --sgb-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  box-sizing: border-box;
+  color: var(--sgb-ink);
+  font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  text-align: start;
+  color-scheme: light dark;
+  font-variant-numeric: tabular-nums;
+}
+
+.swan-gradient-builder *,
+.swan-gradient-builder *::before,
+.swan-gradient-builder *::after {
+  box-sizing: border-box;
+}
+
+@media (prefers-color-scheme: dark) {
+  .swan-gradient-builder {
+    --sgb-paper: #17171f;
+    --sgb-ink: #f4f2ea;
+    --sgb-muted: #b9b4a8;
+    --sgb-line: #35343f;
+    --sgb-edge: #8a8798;
+    --sgb-wash: #20202a;
+    --sgb-field: #22222d;
+    --sgb-accent: #c4b5fd;
+    --sgb-on-accent: #1a1330;
+    --sgb-focus: #93c5fd;
+    --sgb-danger: #fca5a5;
+  }
+}
+
+.swan-gradient-builder .sgb-sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.swan-gradient-builder.sgb-demo {
+  max-width: 1020px;
+  margin-inline: auto;
+  padding: 20px;
+}
+
+.swan-gradient-builder .sgb-panel {
+  max-width: 980px;
+  margin-inline: auto;
+  padding: 20px;
+  border: 1px solid var(--sgb-line);
+  border-radius: 18px;
+  background: var(--sgb-paper);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--sgb-ink) 6%, transparent);
+}
+
+.swan-gradient-builder .sgb-demo-bar {
+  max-width: 980px;
+  margin: 0 auto 12px;
+}
+
+.swan-gradient-builder .sgb-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swan-gradient-builder .sgb-chip {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--sgb-edge);
+  border-radius: 999px;
+  background: var(--sgb-wash);
+  color: var(--sgb-ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms ease;
+}
+
+.swan-gradient-builder .sgb-chip[aria-pressed="true"] {
+  border-color: var(--sgb-accent);
+  background: var(--sgb-accent);
+  color: var(--sgb-on-accent);
+}
+
+.swan-gradient-builder .sgb-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.swan-gradient-builder .sgb-heading {
+  min-width: 0;
+}
+
+.swan-gradient-builder .sgb-title {
+  margin: 0;
+  font-size: 1.375rem;
+  line-height: 1.3;
+}
+
+.swan-gradient-builder .sgb-sub {
+  margin: 2px 0 0;
+  color: var(--sgb-muted);
+  font-size: 0.8125rem;
+}
+
+.swan-gradient-builder .sgb-types {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--sgb-line);
+  border-radius: 999px;
+  background: var(--sgb-wash);
+}
+
+.swan-gradient-builder .sgb-type {
+  min-height: 36px;
+  min-width: 56px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sgb-ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 180ms ease, color 180ms ease;
+}
+
+.swan-gradient-builder .sgb-type[aria-pressed="true"] {
+  background: var(--sgb-accent);
+  color: var(--sgb-on-accent);
+}
+
+.swan-gradient-builder .sgb-preview {
+  min-height: 150px;
+  height: clamp(140px, 24vw, 220px);
+  margin-top: 16px;
+  border: 1px solid var(--sgb-edge);
+  border-radius: 16px;
+  touch-action: pan-y;
+  box-shadow: 0 12px 28px -20px color-mix(in srgb, var(--sgb-ink) 45%, transparent);
+}
+
+.swan-gradient-builder .sgb-angle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 14px;
+}
+
+.swan-gradient-builder .sgb-angle-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.swan-gradient-builder .sgb-angle-field input {
+  flex: 1 1 120px;
+  min-width: 80px;
+  height: 40px;
+  margin: 0;
+  accent-color: var(--sgb-accent);
+  cursor: pointer;
+}
+
+.swan-gradient-builder .sgb-angle-field output {
+  flex: none;
+  min-width: 3.5em;
+  text-align: end;
+  font-weight: 600;
+}
+
+.swan-gradient-builder .sgb-angle-note {
+  flex: 1 1 auto;
+  color: var(--sgb-muted);
+  font-size: 0.8125rem;
+}
+
+.swan-gradient-builder .sgb-stops {
+  margin-top: 14px;
+}
+
+.swan-gradient-builder .sgb-track-area {
+  display: flex;
+  align-items: center;
+  min-height: 76px;
+  padding: 0 26px;
+  border: 1px solid var(--sgb-line);
+  border-radius: 16px;
+  background: var(--sgb-wash);
+  touch-action: pan-y;
+}
+
+.swan-gradient-builder .sgb-rail {
+  position: relative;
+  inline-size: 100%;
+  block-size: 20px;
+  border: 1px solid var(--sgb-edge);
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sgb-paper) 35%, transparent);
+}
+
+.swan-gradient-builder .sgb-handle {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: ew-resize;
+  touch-action: none;
+  transform: translate(-50%, -50%);
+}
+
+.swan-gradient-builder .sgb-handle.is-active {
+  z-index: 3;
+}
+
+.swan-gradient-builder .sgb-dot {
+  inline-size: 22px;
+  block-size: 22px;
+  border: 2px solid var(--sgb-paper);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--sgb-edge), 0 2px 6px color-mix(in srgb, #000 32%, transparent);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.swan-gradient-builder .sgb-handle.is-active .sgb-dot,
+.swan-gradient-builder .sgb-handle.is-dragging .sgb-dot {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 3px var(--sgb-accent), 0 3px 8px color-mix(in srgb, #000 35%, transparent);
+}
+
+.swan-gradient-builder .sgb-handle:focus-visible {
+  outline: 2px solid var(--sgb-focus);
+  outline-offset: 2px;
+  z-index: 4;
+}
+
+.swan-gradient-builder .sgb-handle:disabled {
+  cursor: not-allowed;
+}
+
+.swan-gradient-builder .sgb-handle:disabled .sgb-dot {
+  opacity: 0.62;
+}
+
+.swan-gradient-builder .sgb-stops-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.swan-gradient-builder .sgb-stops-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.swan-gradient-builder .sgb-add,
+.swan-gradient-builder .sgb-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--sgb-edge);
+  border-radius: 999px;
+  background: var(--sgb-wash);
+  color: var(--sgb-ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 180ms ease, border-color 180ms ease, color 180ms ease, transform 180ms ease;
+}
+
+.swan-gradient-builder .sgb-add svg,
+.swan-gradient-builder .sgb-copy svg {
+  flex: none;
+}
+
+.swan-gradient-builder .sgb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.swan-gradient-builder .sgb-stop-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--sgb-line);
+  border-radius: 12px;
+  background: var(--sgb-wash);
+}
+
+.swan-gradient-builder .sgb-stop-label {
+  flex: none;
+  min-width: 3.75em;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.swan-gradient-builder .sgb-color {
+  flex: none;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 2px;
+  border: 1px solid var(--sgb-edge);
+  border-radius: 10px;
+  background: var(--sgb-field);
+  cursor: pointer;
+}
+
+.swan-gradient-builder .sgb-color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.swan-gradient-builder .sgb-color::-webkit-color-swatch {
+  border: 0;
+  border-radius: 7px;
+}
+
+.swan-gradient-builder .sgb-color::-moz-color-swatch {
+  border: 0;
+  border-radius: 7px;
+}
+
+.swan-gradient-builder .sgb-hex-wrap {
+  display: flex;
+  flex: 1 1 110px;
+  min-width: 90px;
+}
+
+.swan-gradient-builder .sgb-hex {
+  inline-size: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--sgb-edge);
+  border-radius: 10px;
+  background: var(--sgb-field);
+  color: var(--sgb-ink);
+  font-family: var(--sgb-mono);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.swan-gradient-builder .sgb-hex:focus-visible {
+  outline: 2px solid var(--sgb-focus);
+  outline-offset: 2px;
+}
+
+.swan-gradient-builder .sgb-hex[aria-invalid="true"] {
+  border-color: var(--sgb-danger);
+}
+
+.swan-gradient-builder .sgb-pos {
+  flex: none;
+  min-width: 4em;
+  text-align: end;
+  color: var(--sgb-muted);
+  font-size: 0.8125rem;
+}
+
+.swan-gradient-builder .sgb-del {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 40px;
+  block-size: 40px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--sgb-muted);
+  cursor: pointer;
+  transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.swan-gradient-builder .sgb-row-warn:not(:empty) {
+  flex-basis: 100%;
+  color: var(--sgb-danger);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.swan-gradient-builder .sgb-row-warn:empty {
+  display: none;
+}
+
+.swan-gradient-builder .sgb-mini-hint {
+  margin: 10px 0 0;
+  color: var(--sgb-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.swan-gradient-builder .sgb-notice {
+  margin: 6px 0 0;
+  min-height: 1.2em;
+  color: var(--sgb-ink);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.swan-gradient-builder .sgb-output {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--sgb-line);
+  border-radius: 14px;
+  background: var(--sgb-wash);
+}
+
+.swan-gradient-builder .sgb-code {
+  display: block;
+  color: var(--sgb-ink);
+  font-family: var(--sgb-mono);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.swan-gradient-builder .sgb-code:focus-visible {
+  outline: 2px solid var(--sgb-focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.swan-gradient-builder .sgb-output-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.swan-gradient-builder .sgb-copy-status {
+  flex: 1 1 180px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.swan-gradient-builder .sgb-copy-status:not(:empty) {
+  color: var(--sgb-ink);
+}
+
+.swan-gradient-builder .sgb-hint {
+  margin: 12px 0 0;
+  color: var(--sgb-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.swan-gradient-builder :is(.sgb-chip, .sgb-type, .sgb-add, .sgb-copy, .sgb-del, .sgb-color, .sgb-hex, .sgb-angle-field input, .sgb-handle):focus-visible {
+  outline: 2px solid var(--sgb-focus);
+  outline-offset: 2px;
+}
+
+.swan-gradient-builder :is(.sgb-chip, .sgb-type, .sgb-add, .sgb-copy, .sgb-del, .sgb-color, .sgb-hex, .sgb-angle-field input):disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.swan-gradient-builder .sgb-chip:active:not(:disabled),
+.swan-gradient-builder .sgb-add:active:not(:disabled),
+.swan-gradient-builder .sgb-copy:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) {
+  .swan-gradient-builder .sgb-chip:hover:not(:disabled),
+  .swan-gradient-builder .sgb-add:hover:not(:disabled),
+  .swan-gradient-builder .sgb-copy:hover:not(:disabled) {
+    background: var(--sgb-field);
+    border-color: var(--sgb-ink);
+  }
+
+  .swan-gradient-builder .sgb-chip[aria-pressed="true"]:hover:not(:disabled) {
+    border-color: var(--sgb-accent);
+    background: var(--sgb-accent);
+    color: var(--sgb-on-accent);
+    filter: brightness(1.06);
+  }
+
+  .swan-gradient-builder .sgb-type:not([aria-pressed="true"]):hover:not(:disabled) {
+    background: var(--sgb-field);
+  }
+
+  .swan-gradient-builder .sgb-del:hover:not(:disabled) {
+    border-color: var(--sgb-edge);
+    background: var(--sgb-field);
+    color: var(--sgb-danger);
+  }
+
+  .swan-gradient-builder .sgb-handle:not(:disabled):hover .sgb-dot {
+    transform: scale(1.08);
+  }
+}
+
+@media (pointer: coarse) {
+  .swan-gradient-builder .sgb-chip,
+  .swan-gradient-builder .sgb-type,
+  .swan-gradient-builder .sgb-add,
+  .swan-gradient-builder .sgb-copy {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .swan-gradient-builder .sgb-type {
+    padding-inline: 18px;
+  }
+
+  .swan-gradient-builder .sgb-angle-field input {
+    height: 44px;
+  }
+
+  .swan-gradient-builder .sgb-hex {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .swan-gradient-builder .sgb-del {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+}
+
+@media (max-width: 480px) {
+  .swan-gradient-builder.sgb-demo {
+    padding: 12px;
+  }
+
+  .swan-gradient-builder .sgb-panel {
+    padding: 14px;
+    border-radius: 16px;
+  }
+
+  .swan-gradient-builder .sgb-title {
+    font-size: 1.125rem;
+  }
+
+  .swan-gradient-builder .sgb-stop-row {
+    padding: 8px;
+  }
+
+  .swan-gradient-builder .sgb-track-area {
+    padding-inline: 26px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swan-gradient-builder .sgb-chip,
+  .swan-gradient-builder .sgb-type,
+  .swan-gradient-builder .sgb-add,
+  .swan-gradient-builder .sgb-copy,
+  .swan-gradient-builder .sgb-del,
+  .swan-gradient-builder .sgb-dot {
+    transition: none;
+  }
+
+  .swan-gradient-builder .sgb-chip:active:not(:disabled),
+  .swan-gradient-builder .sgb-add:active:not(:disabled),
+  .swan-gradient-builder .sgb-copy:active:not(:disabled),
+  .swan-gradient-builder .sgb-handle.is-active .sgb-dot,
+  .swan-gradient-builder .sgb-handle.is-dragging .sgb-dot {
+    transform: none;
+  }
+
+  .swan-gradient-builder .sgb-handle.is-active .sgb-dot,
+  .swan-gradient-builder .sgb-handle.is-dragging .sgb-dot {
+    box-shadow: 0 0 0 3px var(--sgb-accent), 0 2px 6px color-mix(in srgb, #000 32%, transparent);
+  }
+}
