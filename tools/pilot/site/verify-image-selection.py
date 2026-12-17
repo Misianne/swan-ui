@@ -439,7 +439,7 @@ def create_audited_context(browser, origin, synth, errors, console_issues, expec
     def response_status(response):
         path = urlsplit(response.url).path
         if response.status >= 400 and (path, response.status) not in expected_statuses:
-            errors.append(f"unexpected {response.status} on {path}")
+            errors.append(f"unexpected {response.status} on {response.request.resource_type}")
 
     def browser_error(event):
         react = re.search(r"Minified React error #([0-9]+)", event.error.message)
@@ -495,7 +495,7 @@ def install_synthetic_visual_routes(page, synth, *, visual_handler=None):
                 body=snapshot_body,
             )
             return
-        route.continue_()
+        route.fallback()
 
     def handle_visual(route):
         if visual_handler is not None:
@@ -525,11 +525,11 @@ def install_synthetic_visual_routes(page, synth, *, visual_handler=None):
                 body=payload,
             )
             return
-        route.continue_()
+        route.fallback()
 
-    page.route("**/api/21st?grid=1", handle_snapshot)
-    page.route("**/api/21st/visual", handle_visual)
-    page.route("**/api/21st/*/tile/*.webp", handle_tile)
+    page.route("/api/21st?grid=1", handle_snapshot)
+    page.route("/api/21st/visual", handle_visual)
+    page.route("/api/21st/*/tile/*.webp", handle_tile)
 
 
 def wait_settled(page):
@@ -723,6 +723,7 @@ def scenario_3_clear_and_reselect_same(page, vb, synth):
     expect(sort_tab).to_have_text("相似度")
     expect(page.locator(".sw-visual-note")).to_be_visible()
     expect(page.locator(".sw-visual-clear")).to_be_visible()
+    expect(page.locator(vb.CARDS).first).to_have_attribute("data-id", synth["expected_order"]["geo_c"][0])
     first_ids = get_card_ids(page, vb.CARDS)
     assert first_ids == synth["expected_order"]["geo_c"], first_ids
     after_first = get_url_stats(page)
@@ -742,7 +743,11 @@ def scenario_3_clear_and_reselect_same(page, vb, synth):
     after_clear = get_url_stats(page)
     assert after_clear["activeCount"] == 0, after_clear
 
-    # Reselect the exact same file (same filename, mimeType, bytes) via file input.
+    # Playwright dispatches change even for identical buffers. A native picker
+    # requires the previous selection to have been reset before reselecting.
+    file_input = page.locator('.sw-visual input[type="file"]')
+    expect(file_input).to_have_value("")
+    assert file_input.evaluate("input => input.files.length") == 0, "previous file still selected"
     pick_in_memory(page, SYNTHETIC_FILES["geo_c"], "image/png", synth["pngs"]["geo_c"])
     expect(page.locator(".sw-visual .sw-visual-change")).to_have_attribute("title", SYNTHETIC_FILES["geo_c"])
     expect(sort_tab).to_have_text("相似度")
@@ -755,6 +760,7 @@ def scenario_3_clear_and_reselect_same(page, vb, synth):
     # Clear again and also test preserving a compatible search filter (sort=popular) across pick & clear.
     page.locator(".sw-visual-clear").click()
     page.wait_for_function("() => window.__swanVisualAudit.urlStats().activeCount === 0")
+    after_second_clear = get_url_stats(page)
 
     def popular_gallery_response(response):
         url = urlsplit(response.url)
@@ -788,9 +794,9 @@ def scenario_3_clear_and_reselect_same(page, vb, synth):
         "reselected_order": second_ids,
         "popular_restored": True,
         "url_delta_main": {
-            "created": after_second["created"] - before["created"],
-            "revoked": after_second["revokedKnown"] - before["revokedKnown"] + 1,
-            "active_end": 0,
+            "created": after_second_clear["created"] - before["created"],
+            "revoked": after_second_clear["revokedKnown"] - before["revokedKnown"],
+            "active_end": after_second_clear["activeCount"],
         },
         "url_delta_popular": {
             "created": pop_after["created"] - pop_before["created"],

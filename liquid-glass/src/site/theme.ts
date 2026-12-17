@@ -56,24 +56,55 @@ const canSweep = () => !document.hidden && typeof document.startViewTransition =
   !window.matchMedia('(prefers-reduced-motion: reduce)').matches
 export const warmTheme = () => { if (canSweep()) void sweep().catch(() => {}) }
 
+// The control still shows the old theme during the import and the initial lean.
+// Count reversals until the transition can apply them in order, before paint.
+let pendingTurn: { presses: number; capture: AbortController } | undefined
+
 /**
  * Turns the theme from a control that was pressed. Where no turn can play (reduced motion, no
  * WebGL, no view transitions, one already on the screen) the theme is set at once, as before.
  */
 export function turnTheme(t: Theme, control: Element) {
+  if (pendingTurn) {
+    pendingTurn.presses++
+    return
+  }
   if (!canSweep()) return setTheme(t)
+  const turn = { presses: 1, capture: new AbortController() }
+  pendingTurn = turn
+  const change = () => {
+    if (pendingTurn !== turn) return
+    let next = t
+    for (let i = 0; i < turn.presses; i++) {
+      setTheme(next)
+      next = next === 'dark' ? 'light' : 'dark'
+    }
+  }
   sweep().then(
     ({ sweepFrom, sweepPage }) => {
-      if (!control.isConnected || !canSweep()) return setTheme(t)
-      const { at, keep, above, span } = sweepFrom(control, 'center')
-      const played = sweepPage({ at, keep, above, span: Math.min(span ?? 190, 210), from: 'top', colors: null, tune: { ...TURN, palette: PALETTE[t] }, work: Promise.resolve(), change: () => setTheme(t) })
-      if (!played) setTheme(t)
+      if (pendingTurn !== turn) return
+      if (!control.isConnected || !canSweep()) return change()
+      // Passing keep makes the control inert for the whole sweep.
+      const { at, above, span } = sweepFrom(control, 'center')
+      const played = sweepPage({ at, above, span: Math.min(span ?? 190, 210), from: 'top', colors: null, tune: { ...TURN, palette: PALETTE[t] }, work: Promise.resolve(), change })
+      if (!played) return change()
+      // While the old page is frozen, hit testing can return <html> until
+      // the transition's change callback runs. Only recover this toggle.
+      document.addEventListener('click', event => {
+        const root = document.documentElement
+        if (event.target !== root || !root.hasAttribute('data-sweep') || !control.isConnected) return
+        const box = control.getBoundingClientRect()
+        if (event.clientX >= box.left && event.clientX < box.right &&
+            event.clientY >= box.top && event.clientY < box.bottom) turn.presses++
+      }, { signal: turn.capture.signal })
     },
-    () => setTheme(t),
+    change,
   )
 }
 
 export function setTheme(t: Theme) {
+  pendingTurn?.capture.abort()
+  pendingTurn = undefined
   document.documentElement.setAttribute('data-theme', t)
   document.documentElement.style.colorScheme = t
   for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.setAttribute('content', BAR[t])

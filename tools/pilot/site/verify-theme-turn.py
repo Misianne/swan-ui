@@ -53,7 +53,9 @@ PROBE_INIT = """if (window === top) {
         return { htmlBg, bodyBg, lum: lBody ?? lHtml }
     }
     window.__themeProbe = {
-        active: false,
+        // Each navigation gets a fresh probe, including reloads.
+        active: true,
+        sampledFrames: 0,
         t0: null,
         target: null,
         clicks: [],
@@ -88,10 +90,11 @@ PROBE_INIT = """if (window === top) {
             })
         },
         inspectFrame() {
-            if (this.active) {
+            if (this.active && document.documentElement) {
                 const html = document.documentElement
                 const theme = html.getAttribute('data-theme')
                 const bg = readBg()
+                if (bg.lum !== null) this.sampledFrames++
                 if (theme === 'dark' && bg.lum !== null && bg.lum > 0.5) {
                     this.whiteFlashes.push({ t: performance.now(), theme, htmlBg: bg.htmlBg, bodyBg: bg.bodyBg, lum: Number(bg.lum.toFixed(3)) })
                 }
@@ -167,11 +170,14 @@ PROBE_INIT = """if (window === top) {
         new MutationObserver((records) => {
             const p = window.__themeProbe
             if (!p.active) return
+            // Several toggles can commit in the same task, before this callback.
+            const turns = records.filter(r => r.target === document.documentElement && r.attributeName === 'data-theme')
+            let turnIndex = 0
             for (const rec of records) {
                 if (rec.type === 'attributes' && rec.target === document.documentElement) {
                     if (rec.attributeName === 'data-theme') {
                         const now = performance.now()
-                        const val = document.documentElement.getAttribute('data-theme')
+                        const val = turns[++turnIndex]?.oldValue ?? document.documentElement.getAttribute('data-theme')
                         const bg = readBg()
                         p.themeEvents.push({
                             t: now,
@@ -199,12 +205,14 @@ PROBE_INIT = """if (window === top) {
             }
         }).observe(document.documentElement, {
             attributes: true,
+            attributeOldValue: true,
             attributeFilter: ['data-theme', 'data-sweep'],
             childList: true,
             subtree: true,
         })
-        window.__themeProbe.inspectFrame()
     }
+    // Start before DOMContentLoaded so that a flash during first paint counts.
+    requestAnimationFrame(() => window.__themeProbe.inspectFrame())
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', startObservers, { once: true })
     } else {
@@ -305,13 +313,16 @@ def wait_settled(page, timeout_ms=4000):
 
 
 def check_reload_consistency(page, expected_theme):
-    page.evaluate("() => window.__themeProbe && window.__themeProbe.arm(null)")
     page.reload(wait_until="domcontentloaded")
     wait_hydrated_button(page)
     page.wait_for_load_state("load")
     wait_settled(page)
     snap = read_snapshot(page)
-    probe = page.evaluate("() => window.__themeProbe ? { whiteFlashes: window.__themeProbe.whiteFlashes } : { whiteFlashes: [] }")
+    probe = page.evaluate("""() => {
+        const { sampledFrames, whiteFlashes } = window.__themeProbe
+        return { sampledFrames, whiteFlashes }
+    }""")
+    assert probe["sampledFrames"] > 0, "reload had no measurable background frames"
     consistent = (
         snap["theme"] == expected_theme
         and snap["stored"] == expected_theme
@@ -328,8 +339,9 @@ def install_lazy_sweep_delay_route(page, delay_ms):
     def patch_theme(route):
         path = urlsplit(route.request.url).path
         if not THEME_CHUNK_RE.search(path):
-            return route.continue_()
-        response = route.fetch()
+            return route.fallback()
+        response = route.fetch(max_redirects=0)
+        assert response.status == 200, f"unexpected theme chunk status {response.status}"
         body = response.text()
         if delay_ms > 0:
             replacement = (
@@ -344,7 +356,7 @@ def install_lazy_sweep_delay_route(page, delay_ms):
         headers = {k: v for k, v in response.headers.items() if k.lower() != "content-length"}
         route.fulfill(status=response.status, headers=headers, body=body)
 
-    page.route("**/assets/theme-*.js", patch_theme)
+    page.route("/assets/theme-*.js", patch_theme)
     return patched
 
 
@@ -429,7 +441,7 @@ def run_matrix_cell(browser, origin, env, route, nav_target, op):
         parity_match = (
             after["theme"] == expected_parity
             and reload_snap["theme"] == expected_parity
-            and len(probe["themeEvents"]) == expected_theme_events
+            and [ev["theme"] for ev in probe["themeEvents"]] == ["dark", "light", "dark"][:expected_theme_events]
         )
         residual = (
             after["hasDataSweep"]
@@ -526,7 +538,7 @@ def run_lazy_pending_double_click_repro(browser, origin, delay_ms=250):
         page.mouse.click(cx, cy)
         page.wait_for_timeout(60)
         page.mouse.click(cx, cy)
-        page.wait_for_timeout(1350)
+        page.wait_for_timeout(delay_ms + 1100)
         wait_settled(page)
         after = read_snapshot(page)
         probe = page.evaluate("""() => ({
@@ -536,20 +548,19 @@ def run_lazy_pending_double_click_repro(browser, origin, delay_ms=250):
             themeEvents: window.__themeProbe.themeEvents,
             whiteFlashes: window.__themeProbe.whiteFlashes,
         })""")
+        patched_before_reload = patched["count"]
         reload_snap, reload_matches_actual, reload_flashes = check_reload_consistency(page, after["theme"])
-        flipped_before_sweep = any(
-            (ev["hasDataSweep"] is False) for ev in probe["themeEvents"]
-        )
+        flipped_before_sweep = any(ev["t"] < probe["sweepSeenAt"] for ev in probe["themeEvents"]) if probe["sweepSeenAt"] is not None else False
         return {
             "delay_ms": delay_ms,
-            "patched_theme_chunks": patched["count"],
+            "patched_theme_chunks": patched_before_reload,
             "expected_theme": "light",
             "actual_theme": after["theme"],
             "pressed": after["pressed"],
             "stored": after["stored"],
             "reload_theme": reload_snap["theme"],
             "reload_matches_actual": reload_matches_actual,
-            "parity_match": after["theme"] == "light" and len(probe["themeEvents"]) == 2,
+            "parity_match": after["theme"] == "light" and [ev["theme"] for ev in probe["themeEvents"]] == ["dark", "light"],
             "flipped_before_data_sweep": flipped_before_sweep,
             "sweep_started": probe["sweepStarted"],
             "click_trace": probe["clicks"],
@@ -605,11 +616,11 @@ def run_latency_series(browser, origin, *, mode, delay_ms, warmup, rounds, route
                     (intercepted_after if clicked["yes"] else intercepted_before).append(path)
                     if delay_ms > 0:
                         page.wait_for_timeout(delay_ms)
-                r.continue_()
+                r.fallback()
 
-            page.route("**/assets/glass-sweep-*.js", maybe_delay_chunk)
+            page.route("/assets/glass-sweep-*.js", maybe_delay_chunk)
         elif mode == "lazy-import":
-            install_lazy_sweep_delay_route(page, delay_ms)
+            patched = install_lazy_sweep_delay_route(page, delay_ms)
             page.on(
                 "request",
                 lambda r: (intercepted_after if clicked["yes"] else intercepted_before).append(urlsplit(r.url).path)
@@ -629,6 +640,11 @@ def run_latency_series(browser, origin, *, mode, delay_ms, warmup, rounds, route
             page.wait_for_function("() => window.__themeProbe.animDoneAt !== null", timeout=8000)
             wait_settled(page)
             snap = read_snapshot(page)
+            if delay_ms > 0:
+                if mode == "lazy-import":
+                    assert patched["count"], "theme import delay was not applied"
+                else:
+                    assert intercepted_before or intercepted_after, "sweep chunk delay was not applied"
             timing = page.evaluate("""() => {
                 const p = window.__themeProbe
                 return {
@@ -707,6 +723,8 @@ def main():
     parser.add_argument("--json", action="store_true", help="Emit full JSON summary at the end")
     parser.add_argument("--strict-parity", action="store_true", help="Fail if rapid reverse clicks during sweep are dropped")
     args = parser.parse_args()
+    if args.rounds < 1 or args.warmup < 0 or args.delay_ms < 0:
+        parser.error("rounds must be positive and warmup and delay-ms must be nonnegative")
 
     with site["fixture"]() as origin, sync_playwright() as pw:
         launch_kwargs = {
@@ -815,6 +833,13 @@ def main():
                 if args.strict_parity or row["env"] != "normal" or row["op"] in ("single", "navigate"):
                     assert row["parity_match"], f"parity mismatch in {row['env']} {row['route']} {row['op']}: {row}"
             assert early_nav["internal_consistent"] and not early_nav["residual_mask"] and early_nav["white_flashes"] == 0 and not early_nav["errors"], early_nav
+            assert not lazy_repro["errors"] and not lazy_repro["white_flashes"], lazy_repro
+            assert lazy_repro["sweep_started"] and not lazy_repro["flipped_before_data_sweep"], lazy_repro
+            assert args.delay_ms == 0 or lazy_repro["patched_theme_chunks"], lazy_repro
+            assert lazy_repro["reload_matches_actual"] and lazy_repro["stored"] == lazy_repro["actual_theme"], lazy_repro
+            assert lazy_repro["pressed"] == ("true" if lazy_repro["actual_theme"] == "dark" else "false"), lazy_repro
+            if args.strict_parity:
+                assert lazy_repro["parity_match"], lazy_repro
             for bench in (bench_chunk_delayed, bench_chunk_recovered, bench_lazy_delayed, bench_lazy_recovered):
                 assert bench["errors"] == 0, f"{bench['label']} errors: {bench['errors']}"
             print("PASS verify-theme-turn checks")
