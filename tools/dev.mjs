@@ -9,10 +9,6 @@ const root = resolve(import.meta.dirname, '../liquid-glass')
 const host = '127.0.0.1'
 const port = 4173
 const origin = 'http://' + host + ':' + port
-void checkMain().then(
-  message => console.log('[sync] ' + message),
-  error => console.warn('[sync] 未能检查官方 main。' + error.message + ' 可继续本地开发。'),
-)
 process.chdir(root)
 // Resolve the web project's own Vite, independently of global installations.
 const web = createRequire(resolve(root, 'package.json'))
@@ -60,6 +56,12 @@ try {
     },
   })
   await vite.listen()
+  // Initializing Vite can block the event loop longer than the Git timeout.
+  // Start the clock once the local service can already handle requests.
+  void checkMain().then(
+    message => console.log('[sync] ' + message),
+    error => console.warn('[sync] 未能检查官方 main。' + error.message + ' 可继续本地开发。'),
+  )
   console.log('天鹅 UI · 仅本机演示，重启重置数据')
   for (const path of ['/', '/components', '/community', '/dashboard', '/admin']) console.log('  ' + origin + path)
   process.once('SIGINT', stop)
