@@ -10,16 +10,26 @@ const positive = n => Number.isSafeInteger(n) && n > 0
 const user = u => u?.type === 'User' && positive(u.id) && /^[a-z0-9][a-z0-9-]{0,38}$/i.test(u.login)
 const available = issue => issue?.state === 'open' && !issue.locked && !issue.pull_request
 
-export function command(comment) {
+function instruction(comment) {
   if (!positive(comment?.id) || !user(comment.user) || typeof comment.body !== 'string' ||
-      comment.performed_via_github_app || comment.created_at !== comment.updated_at ||
+      comment.created_at !== comment.updated_at ||
       /^(?: {4}| {0,3}\t)\s*\S/m.test(comment.body)) return
   return commands.get(comment.body.trim().toLowerCase())
 }
 
+// User-authored app posts can receive guidance but never change assignments.
+export function command(comment) {
+  if (!comment?.performed_via_github_app) return instruction(comment)
+}
+
+const syncHint = '请先保存本地改动（提交或使用 `git stash -u`）。在仓库根目录运行 `npm run sync:check` 查看差距，' +
+  '再运行 `npm run sync` 同步官方 main。同步成功后再新建分支，提交 PR 时请关联本任务。' +
+  '[本地开发指南](https://github.com/' + repo + '/blob/main/docs/develop.md)'
+
 const responses = {
-  take: '已认领，负责人和标签已更新。可以开工了，提交 PR 时请关联本任务。',
-  already: '你已是本任务的负责人，无需重复认领。',
+  take: '已认领，负责人和标签已更新。' + syncHint,
+  already: '你已是本任务的负责人，无需重复认领。' + syncHint,
+  app: '这条指令由应用代发，未更改负责人或标签。请本人在 GitHub 网页上单独发布一条新评论，认领用 `/claim`，释放用 `/unclaim`。',
   busy: '已经有伙伴在做，原指派已保留。请先在这里协调分工，或挑选其他空闲任务。',
   leave: '已移除你的指派。任务已重新开放认领。',
   shared: '已移除你的指派，其他负责人继续保留。',
@@ -40,7 +50,7 @@ async function recent(api, path, now) {
         if (match && positive(Number(match[1]))) last = Math.max(last, Number(match[1]))
       }
       const time = Date.parse(c.created_at)
-      if (command(c) && time >= now - period && time <= now + 60000) comments.set(c.id, c)
+      if (instruction(c) && time >= now - period && time <= now + 60000) comments.set(c.id, c)
     }
     if (data.length < 100) break
     if (page === 10) throw new Error('近期留言过多，请人工核对')
@@ -53,7 +63,7 @@ async function pending(api, path, event, now) {
   // Ignore deleted or edited commands and expired re-runs. An ordinary discussion
   // matching the coarse workflow filter can also replace a pending job.
   const live = comments.get(event.id)
-  if (command(event) && (!live || event.user.id !== live.user.id || command(event) !== command(live))) {
+  if (instruction(event) && (!live || event.user.id !== live.user.id || instruction(event) !== instruction(live))) {
     comments.delete(event.id)
   }
   return [...comments.values()].filter(c => c.id > last).sort((a, b) => a.id - b.id)
@@ -62,6 +72,8 @@ async function pending(api, path, event, now) {
 async function handle(api, path, comment, read) {
   let issue = await read()
   if (!available(issue)) return
+  const action = command(comment)
+  if (!action) return 'app'
   const contains = () => issue.assignees.some(a => a.id === comment.user.id)
   const change = method => api(method, path + '/assignees', { assignees: [comment.user.login] }, async () => {
     const current = await read()
@@ -69,7 +81,7 @@ async function handle(api, path, comment, read) {
     if (method === 'POST') return current.assignees.length ? 'done' : 'retry'
     return current.assignees.some(a => a.id === comment.user.id) ? 'retry' : 'done'
   })
-  const take = command(comment) === 'take'
+  const take = action === 'take'
   let result
   if (take && contains()) {
     result = 'already'
@@ -132,8 +144,11 @@ export async function processEvent(event, request, now = Date.now(), sleep = del
   const results = []
   for (const c of list) {
     const live = await api('GET', 'issues/comments/' + c.id)
-    if (live.id !== c.id || live.user?.id !== c.user.id || command(live) !== command(c)) continue
-    const status = await handle(api, path, c, read)
+    if (live.id !== c.id || live.user?.id !== c.user.id || instruction(live) !== instruction(c)) continue
+    // The event and REST responses may expose different app metadata.
+    const app = live.performed_via_github_app || c.performed_via_github_app ||
+      (c.id === comment.id && comment.performed_via_github_app)
+    const status = await handle(api, path, { ...live, performed_via_github_app: app }, read)
     if (!status) break
     const body = '<!-- swan-claim-v1:' + c.id + ' -->\n[这条指令](https://github.com/' +
       repo + '/issues/' + issue.number + '#issuecomment-' + c.id + ') · ' + responses[status]

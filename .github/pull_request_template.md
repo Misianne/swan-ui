@@ -15,6 +15,8 @@
 
 ## 提交前 · Checklist
 
+- [ ] 已在当前分支运行 `npm run sync` 或手动合入最新 main，核对过相关 PR 的改动范围。I synced with main and checked for overlapping PRs.
+
 - [ ] 我已查重并协调分工，动工前已确认自己在 Issue 的 Assignees 名单中。I checked for overlap, agreed on roles and confirmed I was listed under Assignees before starting.
 - [ ] 我有权贡献这些内容，遵守适用许可并保留上游署名和来源。I have permission to contribute and preserved licenses, credits and sources.
 - [ ] 未提交真实账号、生产配置、数据库、未获许可的素材或生成包。I excluded real accounts, production settings, databases, unlicensed assets and builds.

@@ -11,9 +11,23 @@
 
 ### Someone else claimed the same task
 
-Commands are processed in comment ID order. Existing assignees keep their tasks. Discuss a split on the issue before starting. Open and claim separate issues for distinct scopes. The bot cannot assign another person for you, approve PRs or merge code.
+Commands are processed in comment ID order. Existing assignees keep their tasks. Discuss a split on the issue before starting. Open and claim separate issues for distinct scopes. The bot cannot assign another person for you, approve PRs or merge into main.
 
-Post a new plain text comment from your GitHub account. Use just the command. Put explanations in another comment. Quotes, code blocks, indentation, additional words, edits, app or bot posts, PR comments, locked and closed issues do not count.
+Post a new plain text comment from your GitHub account. Use just the command. Put explanations in another comment. Commands posted through an app on your behalf only receive guidance. Quotes, code blocks, indentation, additional words, edits, bot posts, PR comments, locked and closed issues do not count.
+
+### When main changes
+
+Run `npm run sync` at the repository root before starting or pushing. See [local development](develop.en.md) for older clones, forks and conflicts.
+
+When main or a PR changes, the [sync workflow](../.github/workflows/main-sync.yml) checks open PRs targeting main. GitHub merges main into writable, conflict-free work branches on ready PRs. Authors update draft PRs, default branches and forks without permission. Allowing maintainer edits alone may still leave the bot without write access to the fork.
+
+| Label | Action |
+| --- | --- |
+| `needs-sync` | Check the bot comment. If needed, use **Update branch** or sync locally, test and push. |
+| `sync-conflict` | Resolve conflicts locally. The workflow never force pushes. |
+| `overlap` | Compare the other PR and coordinate changes to shared paths, including renamed files. |
+
+The bot updates one comment per PR. Verify the latest commit in **Checks**. Under [GitHub’s trigger rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow), someone with write access may need to inspect the update and click **Approve workflows to run**. Code review is separate. An update can dismiss prior approvals.
 
 ### No response
 
@@ -51,6 +65,6 @@ After the build the [site rehearsal](backend/site.en.md) starts Go, Node and tem
 
 ### For maintainers
 
-- Only [issue assignment](../.github/workflows/issue-claim.yml) needs `issues: write`. It reads the reviewed script on the default branch without installing dependencies or running PR code. PR checks remain read-only. Select **Disable workflow** on the assignment workflow to fall back to manual assignment.
+- [Issue assignment](../.github/workflows/issue-claim.yml) and main sync run separately. Sync uses the default branch script and an ephemeral token to read checks and manage labels, comments and [branch updates](https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request-branch). It never checks out PR code. PR checks remain read-only. Retry the sync workflow manually on main or select **Disable workflow** to pause either workflow.
 - The [rehearsal](../.github/workflows/swan-production.yml) runs manually, when the main repository publishes a full release, or on main changes to Dockerfile, Compose, Caddyfiles, packaging and release validation scripts, or the rehearsal itself. A plain tag push does not trigger it. The temporary runner uses an example domain to validate the archive, proxy configuration, container health, launch and static links. It never publishes images, deploys the website or requests certificates.
 - GitHub documents [issue comments](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment), [concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) and [assignment permissions](https://docs.github.com/en/rest/issues/assignees).

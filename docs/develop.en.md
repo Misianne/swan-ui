@@ -2,6 +2,36 @@
 
 # Develop Swan UI locally
 
+## Before each task
+
+Use Node.js 24 and Git 2.38 or newer at the repository root. Confirm the [issue assignment](actions.en.md), then start from the latest main.
+
+```sh
+git switch main
+npm run sync
+git switch -c feat/123-example
+```
+
+Replace the example number and name. On an existing task, run `npm run sync` on its branch. After confirming origin is your fork or a writable repository, use `git push -u origin HEAD` on the first push to track that branch.
+
+| Command | Behavior |
+| --- | --- |
+| `npm run sync:check` | Read the official main tip. Show the number of missing commits when history is available locally. |
+| `npm run sync` | Fetch official main. Local main only fast-forwards. Feature branches also check a same-name tracking branch and preflight conflicts before merging locally. Changes to lockfiles trigger installation advice. No automatic install, push, stash or reset. |
+| `npm run dev` | Runs `node tools/dev.mjs`. The startup check runs in the background. Offline development still works. |
+
+**Older clones**　If the commands are missing, save your edits, confirm a clean `git status` and bootstrap once. This also works in a fork.
+
+```sh
+git switch main
+git fetch https://github.com/ithtelab/swan-ui.git main
+git merge --ff-only FETCH_HEAD
+```
+
+**If sync stops**　Inspect `git status` and `git branch -vv`. Commit or back up your changes, including untracked files. Fetch full history for a shallow clone. Preserve and inspect any independent commits on a diverged local main.
+
+For a diverged feature branch, verify tracking, run `git fetch` and `git merge '@{upstream}'`. For conflicts with main, run the fetch command above on a clean feature branch, then `git merge FETCH_HEAD`. Resolve conflicts, test and use `git add` and `git merge --continue`, or cancel an active merge with `git merge --abort`. Run `npm run sync` again before reviewing and pushing. Retire branches whose PRs have merged.
+
 The development server starts the frontend and an API with sample data. You can try the creator dashboard and the admin panel without registering, configuring email, or importing a database.
 
 ## First run

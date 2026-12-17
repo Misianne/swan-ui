@@ -83,6 +83,58 @@ test('先到者优先，任务启动乱序与重跑不会重复操作，同一�
   assert.deepEqual(f.state(), [['Bob'], ['site', 'claimed']])
 })
 
+test('新认领与重复认领都提示保护改动、同步主线和新建分支，其他状态不提示', async () => {
+  const f = fixture()
+  for (const [c, status] of [[comment(10), 'take'], [comment(12), 'already'],
+    [comment(14, bob), 'busy'], [comment(16, alice, '释放'), 'leave']]) {
+    assert.deepEqual(await f.send(c), [status])
+    const { body } = f.comments.at(-1)
+    if (status === 'take' || status === 'already') {
+      assert.match(body, /先保存本地改动.*仓库根目录.*`npm run sync:check`.*`npm run sync`.*官方 main.*同步成功后再新建分支/)
+      assert.ok(body.includes('https://github.com/ithtelab/swan-ui/blob/main/docs/develop.md'))
+    } else assert.doesNotMatch(body, /npm run sync/)
+  }
+})
+
+test('应用代发的完整指令只回复网页操作提示，重复运行不再次留言，也不能释放本人任务', async () => {
+  for (const taking of [true, false]) {
+    const f = fixture(taking ? [] : [alice])
+    const c = { ...comment(7811659670, alice, taking ? '/claim' : '/unclaim'),
+      performed_via_github_app: { slug: 'chatgpt-codex-connector' } }
+    f.comments.push(c)
+    assert.deepEqual(await f.run(c), ['app'])
+    assert.match(f.comments.at(-1).body, /应用代发.*未更改.*GitHub 网页.*`\/claim`.*`\/unclaim`/)
+    assert.doesNotMatch(f.comments.at(-1).body, /npm run sync/)
+    assert.deepEqual(await f.run(c), [])
+    assert.deepEqual(f.calls.filter(([m]) => m !== 'GET').map(([, path]) => path), ['issues/12/comments'])
+  }
+})
+
+test('事件、评论列表或单条评论任一标注应用代发即可阻止指派', async () => {
+  for (const source of ['event', 'list', 'live']) {
+    const f = fixture()
+    const c = comment(10)
+    const app = { ...c, performed_via_github_app: {} }
+    f.comments.push(source === 'list' ? app : c)
+    const result = await f.run(source === 'event' ? app : c, async (method, path, data) => {
+      if (path === 'issues/comments/10') return source === 'live' ? app : c
+      return f.api(method, path, data)
+    })
+    assert.deepEqual(result, ['app'])
+    assert.deepEqual(f.state(), [[], ['site', 'ready']])
+    assert.deepEqual(await f.run(c), [])
+  }
+})
+
+test('排队的应用提示按留言顺序回执，不抢占或跳过其他人的认领，不回复无效内容', async () => {
+  const f = fixture()
+  const app = { ...comment(11, bob), performed_via_github_app: {} }
+  f.comments.push(app, comment(10), { ...app, id: 12, body: '> /claim' }, { ...app, id: 13, updated_at: 'later' })
+  assert.deepEqual(await f.send(comment(14, bob)), ['take', 'app', 'busy'])
+  assert.deepEqual(f.state(), [['Alice'], ['site', 'claimed']])
+  assert.deepEqual(await f.run(app), [])
+})
+
 test('多负责人仅移除本人，不改变其他标签；空标签的新任务可直接认领', async () => {
   const f = fixture([alice, bob], ['site', 'bug', 'claimed'])
   assert.deepEqual(await f.send(comment(10, alice, '/unclaim')), ['shared'])

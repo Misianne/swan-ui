@@ -1,0 +1,9 @@
+{
+  "name": "swan-ui",
+  "private": true,
+  "scripts": {
+    "dev": "node tools/dev.mjs",
+    "sync": "node tools/sync.mjs",
+    "sync:check": "node tools/sync.mjs --check"
+  }
+}

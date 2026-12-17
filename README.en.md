@@ -78,6 +78,8 @@ pnpm --dir liquid-glass install --frozen-lockfile --ignore-scripts
 node tools/dev.mjs
 ```
 
+**Already cloned?** Run `npm run sync` before starting or `npm run sync:check` for a read-only check. [Older clones and conflicts](docs/develop.en.md) · [Automated PR updates and labels](docs/actions.en.md)
+
 Open the [home page](http://127.0.0.1:4173/en), [creator dashboard](http://127.0.0.1:4173/dashboard) or [admin panel](http://127.0.0.1:4173/admin). The frontend reloads on edits. Sample data resets on restart. Try the two roles side by side in regular and private windows. The admin panel is in Chinese.
 
 <details>
