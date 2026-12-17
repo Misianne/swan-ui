@@ -208,7 +208,7 @@ if (import.meta.main) {
   const env = process.env
   try {
     if (env.GITHUB_REPOSITORY !== repo || env.GITHUB_REF !== 'refs/heads/main' || !env.GITHUB_TOKEN ||
-        !['workflow_dispatch','push','pull_request_target','workflow_run'].includes(env.GITHUB_EVENT_NAME))
+        !['workflow_dispatch','push','schedule','workflow_run'].includes(env.GITHUB_EVENT_NAME))
       throw new Error('Invalid context')
     // Concurrency replaces pending jobs. Even a CI completion can supersede a
     // main push, so it must include newly stale PRs in the reconciliation.
