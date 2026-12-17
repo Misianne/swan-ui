@@ -449,7 +449,7 @@ export function GradientBuilder({
             <output htmlFor={`${hintId}-angle`}>{v.angle}°</output>
           </label>
           <span className="sgb-angle-note">
-            {v.type === 'radial' ? '径向渐变忽略角度' : '0° 向右 · 90° 向下'}
+            {v.type === 'radial' ? '径向渐变忽略角度' : '0° 向上 · 90° 向右'}
           </span>
         </div>
 
@@ -459,7 +459,6 @@ export function GradientBuilder({
               ref={railRef}
               className="sgb-rail"
               style={{ backgroundImage: horizontalCss }}
-              aria-hidden="true"
             >
               {v.stops.map((stop, index) => (
                 <button

@@ -132,9 +132,12 @@ export function addStopToValue(value: GradientValue): GradientValue {
     position = roundPosition(best.from.position + best.gap / 2)
     color = mixColors(best.from.color, best.to.color, 0.5)
   } else if (best) {
+    // Clustered stops leave room on at least one side. Extend that edge's solid color.
+    const first = ordered[0]
     const last = ordered[ordered.length - 1]
-    position = roundPosition(last.position < 100 ? (last.position + 100) / 2 : 100)
-    color = last.color
+    const useLeft = first.position > 100 - last.position
+    position = roundPosition(useLeft ? first.position / 2 : (last.position + 100) / 2)
+    color = useLeft ? first.color : last.color
   }
   const next = cloneValue(value)
   next.stops.push({ color, position })
