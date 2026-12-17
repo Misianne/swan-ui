@@ -248,6 +248,17 @@ test('横向轻扫查日保留末次选中日，纵向滑动页面不误选日�
   assert.equal(chart.assertConsistent().cal, '12/11 – 12/17')
   assert.equal(chart.byClass('earn-reset'), undefined)
 
+  // A short vertical swipe can end with pointerup and click instead of pointercancel.
+  s = chart.byClass('earn-series')
+  const touch = { pointerType: 'touch', isPrimary: true, pointerId: 12, clientX: 350, clientY: 50, currentTarget: target }
+  s.onPointerDown(touch)
+  s.onPointerMove({ ...touch, clientY: 43 })
+  s.onPointerUp({ ...touch, clientY: 43 })
+  chart.allByClass('earn-group')[3].onClick()
+  chart.render()
+  assert.equal(chart.assertConsistent().cal, '12/11 – 12/17')
+  assert.equal(chart.byClass('earn-reset'), undefined)
+
   // Horizontal scrub from day 0 to last day (index 6)
   s = chart.byClass('earn-series')
   s.onPointerDown({ pointerType: 'touch', isPrimary: true, pointerId: 11, clientX: 50, clientY: 60, currentTarget: target })

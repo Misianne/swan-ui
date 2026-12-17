@@ -301,19 +301,31 @@ test('提交中防止同步连点重复请求，失败后解锁可重试且不�
   assert.equal(view.submits.length, 1)
   assert.deepEqual({ ...view.submits[0].body }, { action: 'pin', id: 'cur', target: 'a1', version: 3 })
 
-  // Failure releases lock and does not hijack focus so operator can retry immediately.
+  // Disabling the button makes Chromium drop focus to the document body.
+  view.render(initial)
+  assert.equal(view.byId('rc-item-a1').disabled, true)
+  view.document.activeElement = view.document.body
   view.submits[0].complete(false)
   await Promise.resolve()
   await Promise.resolve()
   view.render(initial)
   view.flushFrames()
-  assert.equal(view.document.activeElement, pinButton)
+  assert.equal(view.document.activeElement, view.byId('rc-item-a1'))
 
   // Retry succeeds.
   view.setMode('resolve')
   const retryButton = view.byId('rc-item-a1')
   retryButton.onClick({ currentTarget: retryButton })
   assert.equal(view.submits.length, 2)
+  await Promise.resolve()
+  view.render(initial)
+  assert.equal(view.byId('rc-item-a2').disabled, true)
+  view.byId('rc-item-a2').onClick({ currentTarget: view.byId('rc-item-a2') })
+  assert.equal(view.submits.length, 2)
+  view.render(makeData({ items: [pick('a1', 'pin'), pick('a2')] }))
+  view.flushFrames()
+  assert.equal(view.byId('rc-item-a2').disabled, false)
+  assert.equal(view.document.activeElement, view.byId('rc-item-a1'))
 })
 
 test('排除或恢复导致当前行消失时，键盘焦点合理落到相邻项、已排除区或顶部入口', async () => {

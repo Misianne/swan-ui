@@ -189,8 +189,9 @@ function Trend({locale,statement}: {locale:Locale;statement:Statement}) {
             if(!gesture || gesture.id!==event.pointerId)return
             gestureRef.current = null
             try{if(event.currentTarget.hasPointerCapture?.(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId)}catch{/* Ignore synthetic capture state. */}
-            if(gesture.mode==='scroll')return
+            // A short vertical drag can still generate a compatibility click.
             suppressClickUntilRef.current = Date.now() + 500
+            if(gesture.mode==='scroll')return
             const index = trendIndexAt(event.clientX, event.currentTarget.getBoundingClientRect(), rows.length)
             if(index===null)return
             if(gesture.mode==='scrub'){

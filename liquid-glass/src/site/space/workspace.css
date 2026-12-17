@@ -153,7 +153,8 @@
  .ws-card-actions{gap:2px}.ws-day+.ws-day{margin-top:30px}
 }
 @media(max-width:590px){
- .ws-folder-tabs [role=radio]{inline-size:calc(50% - 5px);padding-inline:10px;gap:7px}
+ .ws-folder-tabs [role=radio]{padding-inline:10px;gap:7px}
+ .ws-folder-tabs [role=radio]:not(:only-of-type){inline-size:calc(50% - 5px)}
  .ws-folder{gap:6px}
  .ws-tiles{grid-template-columns:minmax(0,1fr)}
  .ws-account:has(.ws-user) .ws-compact-hide{display:none!important}

@@ -17,7 +17,7 @@ type Data={settings:Policy;pool:{eligible:number;fresh:number;needsReview:number
 type Action='restore'|'hide'|'pin'
 type Mode='current'|'pin'|'review'
 type FocusSource='list'|'paused'
-type FocusPlan={after:Data;candidates:string[];origin:HTMLElement|null}
+type FocusPlan={after:Data|null;candidates:string[];origin:HTMLElement|null}
 
 function rowIds(prefix:string,itemId:string){
   return [prefix+'-item-'+itemId,prefix+'-hide-'+itemId]
@@ -159,7 +159,7 @@ export function Recommendations(props:Management){
   const focusPrefix=useId()
   const opener=useRef<HTMLElement>(null)
   const locking=useRef(false)
-  const focusPlan=useRef<FocusPlan|null>(null)
+  const [focusPlan,setFocusPlan]=useState<FocusPlan|null>(null)
   const toggle=(next:Mode,button:HTMLElement)=>{
     opener.current=button
     open(mode===next?null:next)
@@ -169,10 +169,10 @@ export function Recommendations(props:Management){
   const access=useData<{self:{owner:boolean;permissions:string[]}}>('/api/admin/roles?view=self',props.refresh)
   const canManage=props.owner||!!access.data?.self.permissions.includes('recommend.manage')
   useEffect(()=>{
-    const plan=focusPlan.current
-    if(!plan||!data||data===plan.after)return
-    focusPlan.current=null
+    const plan=focusPlan
+    if(!plan||!data||pending||data===plan.after)return
     const frame=requestAnimationFrame(()=>{
+      setFocusPlan(null)
       const active=document.activeElement
       const lost=!active||active===document.body||active===document.documentElement||
         ('isConnected' in active&&!active.isConnected)||active===plan.origin||
@@ -181,33 +181,37 @@ export function Recommendations(props:Management){
       for(const candidate of plan.candidates){
         const el=document.getElementById(candidate) as HTMLButtonElement|null
         if(el&&!el.disabled){
-          el.focus({preventScroll:true})
+          // A restored or pinned item can move several screens away.
+          el.focus()
           return
         }
       }
     })
     return ()=>cancelAnimationFrame(frame)
-  },[data])
+  },[data,focusPlan,pending])
   if(!data)return wait
   const {settings,current,items,excluded,unavailable,pool}=data
   const version=settings.version
   const pausedIds=[...excluded.map(r=>r.id),...unavailable]
-  const working=busy||!!pending
+  // The PATCH resolves before useDesk receives the refreshed list and version.
+  const working=busy||!!pending||focusPlan?.after===data
   const update=(action:Action,target:string,source?:FocusSource,origin:HTMLElement|null=null)=>{
     if(working||locking.current)return
     locking.current=true
     setPending({action,target})
-    const snapshot=data
-    const candidates=source?buildFocusCandidates(action,target,source,items,pausedIds,focusPrefix):null
+    const candidates=source?buildFocusCandidates(action,target,source,items,pausedIds,focusPrefix):[focusPrefix+'-add',focusPrefix+'-root']
+    let saved=false
     void Promise.resolve(submit(
       {action,id:current?.id,target,version},
       {pin:'已置顶，详情页同步更新',restore:'已恢复自动推荐',hide:'本页已排除该项'}[action],
       ()=>{
-        if(mode)close()
-        else if(candidates)focusPlan.current={after:snapshot,candidates,origin}
+        saved=true
+        if(mode)open(null)
+        setFocusPlan({after:data,candidates,origin})
       },
     )).finally(()=>{
       locking.current=false
+      if(!saved&&origin)setFocusPlan({after:null,candidates:[origin.id],origin})
       setPending(null)
     })
   }
@@ -248,14 +252,14 @@ export function Recommendations(props:Management){
             {resource}
           </GlassButtonGroupItem>
           <GlassButtonGroupSeparator/>
-          <GlassButtonGroupItem className="rc-pin pm-confirm" disabled={!current||pinned>=3} aria-expanded={mode==='pin'}
+          <GlassButtonGroupItem id={focusPrefix+'-add'} className="rc-pin pm-confirm" disabled={!current||pinned>=3} aria-expanded={mode==='pin'}
             onClick={e=>toggle('pin',e.currentTarget)}>添加置顶 <span>{pinned}/3</span></GlassButtonGroupItem>
         </GlassButtonGroup>:<GlassButton id={focusPrefix+'-root'} className="rc-root bg-surface text-foreground rounded-[18px]" size="sm" tempo="quick" material="tinted"
           onClick={e=>toggle('current',e.currentTarget)} aria-expanded={mode==='current'}>{resource}</GlassButton>}
       </div>
       {mode&&<Finder key={mode} mode={mode} disabled={working} selected={current?.id||''} close={close} choose={r=>{
         if(mode==='pin')update('pin',r.id)
-        else{focusPlan.current=null;set(r.id);close();expand('')}
+        else{setFocusPlan(null);set(r.id);close();expand('')}
       }}/>}
       {current?.issue&&<p className="rc-hint">上次预览检查发现「{problems[current.issue]}」。已暂停自动推荐此资源，重新渲染通过后会自动恢复。</p>}
       <div className="rc-list">

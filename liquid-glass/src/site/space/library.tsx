@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassTabs } from '@/components/liquid-glass'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { PortalInput } from './portal'
@@ -71,6 +71,28 @@ export function Library({desk,recent,locale,patch,pending}:Props) {
   const [kind,filter]=useState<Filter>('all')
   const [q,query]=useState('')
   const [active,select]=useState('')
+  const dragStart=useRef<HTMLElement|null>(null)
+  // The horizontal glass lens tracks only X. For wrapped folders let the
+  // browser hit-test the release, keeping clicks and keyboard input native.
+  function beginFolderDrag(event:PointerEvent<HTMLDivElement>){
+    if(!event.isPrimary||event.button!==0)return
+    dragStart.current=null
+    const tab=(event.target as Element).closest<HTMLElement>('.ws-folder-tabs [role=radio]')
+    if(!tab||!tab.parentElement||tab.parentElement.clientHeight<2*tab.offsetHeight)return
+    event.stopPropagation()
+    dragStart.current=tab
+  }
+  function endFolderDrag(event:PointerEvent<HTMLDivElement>){
+    if(!event.isPrimary||event.button!==0)return
+    const start=dragStart.current
+    dragStart.current=null
+    if(!start)return
+    const tab=(event.target as Element).closest<HTMLElement>('.ws-folder-tabs [role=radio]')
+    if(tab&&tab!==start){
+      tab.focus()
+      tab.click()
+    }
+  }
   const [modal,open]=useState<Modal>()
   const [error,say]=useState('')
   const [name,type]=useState('')
@@ -149,7 +171,7 @@ export function Library({desk,recent,locale,patch,pending}:Props) {
   },[pending,patch,dialog,choose,locale,t.failed])
   const changed=!!q||kind!=='all'||!!active
   return <section className="ws-collection" aria-label={recent?t.recent:t.saved}>
-    {!recent&&<div className="ws-folders">
+    {!recent&&<div className="ws-folders" onPointerDownCapture={beginFolderDrag} onPointerUpCapture={endFolderDrag}>
       <GlassTabs size="lg" className="ws-folder-tabs" aria-label={t.folder} options={folders}
         value={folder?.id||(active==='free'&&desk.folders.length?'free':'all')} onValueChange={id=>choose(id==='all'?'':id)}/>
       <GlassButton className="ws-create" onClick={()=>dialog({action:'newFolder'})} icon={<Icon name="new"/>} iconPosition="start">{t.newFolder}</GlassButton>
