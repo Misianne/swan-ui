@@ -7,27 +7,30 @@ Separates three conditions under identical local synthetic fixture data:
                       Same BrowserContext, fresh JS runtime (new tab): warm HTTP cache
                       vs CDP-cleared HTTP cache.
 
-Supports both dual-commit alternating comparison (default baseline 53d074d vs
-candidate b23c2ad, counterbalanced AB/BA across rounds) and single-worktree runs.
-Does not modify business code or shared verification scripts, makes zero external
-network requests, and never logs sensitive raw payloads.
+By default (--single), use the current pre-built checkout or specify --root.
+For an AB/BA comparison supply both pre-built checkout paths, e.g.
+  --baseline-root ../before --baseline-label 53d074d
+  --candidate-root ../after --candidate-label b23c2ad
+Use identical synthetic fixtures and at least 10 measured rounds per viewport.
+No checkout or build is performed. Labels are user-provided. Results include the
+SHA-256 of each built components.html. HTTP hit/miss describes static assets,
+since the synthetic gallery API sends no-store. Paint timings use the next
+requestAnimationFrame as a proxy for presentation.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import platform
 import re
-import shutil
 import statistics
 import subprocess
 import sys
-import tempfile
-import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Queue
@@ -38,8 +41,6 @@ from playwright.sync_api import expect, sync_playwright
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_BASELINE_REF = "53d074d"
-DEFAULT_CANDIDATE_REF = "b23c2ad"
 CARDS_SELECTOR = ".sw-gallery .sw-body > .sw-grid > article[data-id]"
 SEARCH_INPUT_SELECTOR = "[role=search] input"
 HOME_ALL_COMPONENTS_SELECTOR = 'main a[href="/components"]'
@@ -62,6 +63,17 @@ if (window === top) {
     longTasks: [],
     resetLongTasks() { this.longTasks = [] },
   }
+  // Timestamp the first complete frame inside Chromium. Playwright retries
+  // may run much later than the actual render.
+  const firstFrame = () => {
+    const grid = document.querySelector('.sw-gallery .sw-body > .sw-grid')
+    if (grid?.querySelectorAll(':scope > article[data-id]').length === 24
+        && grid.querySelector(':scope > article[data-id="switch"]')?.getClientRects().length
+        && grid.querySelector(':scope > article[data-id="tabs"]')) {
+      window.__swanBench.cardsReady = performance.now()
+    } else requestAnimationFrame(firstFrame)
+  }
+  requestAnimationFrame(firstFrame)
   try {
     const observer = new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
@@ -77,123 +89,6 @@ if (window === top) {
 """
 
 
-def run_git(repo: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(repo), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    return result.stdout.strip()
-
-
-def short_commit(root: Path) -> str:
-    try:
-        return run_git(root, "rev-parse", "--short", "HEAD")
-    except Exception:
-        return root.name
-
-
-def main_repo_root(start: Path) -> Path:
-    common = run_git(start, "rev-parse", "--git-common-dir")
-    common_path = Path(common)
-    if not common_path.is_absolute():
-        common_path = (start / common_path).resolve()
-    return common_path.parent
-
-
-def link_node_modules(source_repo: Path, target_root: Path) -> None:
-    rel_paths = [
-        Path("liquid-glass/node_modules"),
-        Path("prototype/node_modules"),
-        Path("backend/tools/fixture/node_modules"),
-        Path("backend/services/compiler/node_modules"),
-    ]
-    for rel in rel_paths:
-        src = source_repo / rel
-        dst = target_root / rel
-        if not src.exists() or dst.exists():
-            continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        if os.name == "nt":
-            subprocess.run(
-                ["cmd", "/c", "mklink", "/J", str(dst), str(src)],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        else:
-            os.symlink(src, dst, target_is_directory=True)
-
-
-def build_frontend(root: Path) -> None:
-    lg_dir = root / "liquid-glass"
-    if (lg_dir / ".output" / "server" / "index.mjs").exists() or (
-        lg_dir / ".output" / "public" / "index.html"
-    ).exists():
-        return
-    cmd = ["corepack", "pnpm", "build"]
-    subprocess.run(
-        cmd,
-        cwd=str(lg_dir),
-        check=True,
-        shell=(os.name == "nt"),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-
-
-@contextmanager
-def temporary_worktree(source_repo: Path, ref: str):
-    """Create a detached worktree under ASCII TEMP, link node_modules, build, and remove cleanly."""
-    temp_base = Path(tempfile.gettempdir())
-    worktree_dir = Path(tempfile.mkdtemp(prefix=f"swan-bench-{ref}-", dir=temp_base))
-    # git worktree add requires an empty or non-existent directory
-    worktree_dir.rmdir()
-    try:
-        run_git(source_repo, "worktree", "add", "--detach", str(worktree_dir), ref)
-        link_node_modules(source_repo, worktree_dir)
-        build_frontend(worktree_dir)
-        yield worktree_dir
-    finally:
-        # Remove junctions first on Windows so git worktree remove never touches target node_modules
-        for rel in (
-            Path("liquid-glass/node_modules"),
-            Path("prototype/node_modules"),
-            Path("backend/tools/fixture/node_modules"),
-            Path("backend/services/compiler/node_modules"),
-        ):
-            p = worktree_dir / rel
-            if p.exists() or p.is_symlink():
-                try:
-                    if os.name == "nt":
-                        os.rmdir(p)
-                    else:
-                        p.unlink()
-                except OSError:
-                    pass
-        try:
-            subprocess.run(
-                ["git", "-C", str(source_repo), "worktree", "remove", "--force", str(worktree_dir)],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        finally:
-            if worktree_dir.exists():
-                shutil.rmtree(worktree_dir, ignore_errors=True)
-            subprocess.run(
-                ["git", "-C", str(source_repo), "worktree", "prune"],
-                check=False,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-
-
 @contextmanager
 def start_fixture(root: Path):
     """Start the isolated local synthetic site from a given repo root."""
@@ -203,13 +98,17 @@ def start_fixture(root: Path):
         env={k: v for k, v in os.environ.items() if k.lower() in ALLOWED_FIXTURE_ENV},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
     )
     ready: Queue[str | None] = Queue()
+    failures: list[str] = []
 
     def read_output() -> None:
         assert child.stdout is not None
         for line in child.stdout:
+            # Only the fixture's fixed, sanitized status line can be reported.
+            if re.fullmatch(rb"Fixture failed while [a-zA-Z -]+ \([a-zA-Z_0-9 -]+\)\.", line.strip()):
+                failures.append(line.strip().decode("ascii"))
             match = re.fullmatch(
                 rb"SWAN_SITE_URL=(http://127\.0\.0\.1:([1-9][0-9]{3,4}))",
                 line.rstrip(b"\r\n"),
@@ -227,14 +126,16 @@ def start_fixture(root: Path):
         except Empty:
             raise RuntimeError(f"Fixture in {root} did not report readiness within 180s") from None
         if not origin or child.poll() is not None:
-            raise RuntimeError(f"Fixture in {root} failed to start")
+            detail = failures[-1] if failures else "Check fixture dependencies and the frontend build."
+            raise RuntimeError(f"Fixture in {root} failed to start. {detail}")
         yield origin
     finally:
         try:
             if child.stdin:
                 child.stdin.write(b"\n")
                 child.stdin.close()
-        except BrokenPipeError:
+        except OSError:
+            # Windows may also report EINVAL when the fixture exits early.
             pass
         try:
             status = child.wait(timeout=90)
@@ -251,7 +152,6 @@ def start_fixture(root: Path):
 @dataclass
 class NetworkTracker:
     origin: str
-    errors: list[str]
     gallery_page1_net: int = 0
     gallery_page1_cache: int = 0
     gallery_page1_durations: list[float] = field(default_factory=list)
@@ -259,11 +159,8 @@ class NetworkTracker:
     snapshot_durations: list[float] = field(default_factory=list)
     community_net: int = 0
     community_durations: list[float] = field(default_factory=list)
-    discover_net: int = 0
     assets_net: int = 0
     assets_cache: int = 0
-    doc_net: int = 0
-    doc_cache: int = 0
     _cached_ids: set[str] = field(default_factory=set)
     _req_starts: dict[str, float] = field(default_factory=dict)
     _req_urls: dict[str, str] = field(default_factory=dict)
@@ -276,11 +173,8 @@ class NetworkTracker:
         self.snapshot_durations.clear()
         self.community_net = 0
         self.community_durations.clear()
-        self.discover_net = 0
         self.assets_net = 0
         self.assets_cache = 0
-        self.doc_net = 0
-        self.doc_cache = 0
         self._cached_ids.clear()
         self._req_starts.clear()
         self._req_urls.clear()
@@ -291,15 +185,8 @@ class NetworkTracker:
         def on_request(params):
             req_id = params.get("requestId", "")
             url = params.get("request", {}).get("url", "")
-            if url and not (
-                url.startswith(self.origin + "/")
-                or url.startswith("data:")
-                or url.startswith("blob:")
-            ):
-                self.errors.append("blocked off-site request")
-                return
             self._req_urls[req_id] = url
-            self._req_starts[req_id] = time.perf_counter()
+            self._req_starts[req_id] = params["timestamp"]
 
         def on_cached(params):
             req_id = params.get("requestId", "")
@@ -310,9 +197,6 @@ class NetworkTracker:
             req_id = params.get("requestId", "")
             resp = params.get("response", {})
             url = resp.get("url") or self._req_urls.get(req_id, "")
-            status = int(resp.get("status", 0))
-            if status >= 400:
-                self.errors.append(f"unexpected http {status}")
             from_cache = bool(resp.get("fromDiskCache")) or (req_id in self._cached_ids)
             if not url.startswith(self.origin + "/"):
                 return
@@ -326,32 +210,24 @@ class NetworkTracker:
                     self.gallery_page1_net += 1
                     started = self._req_starts.get(req_id)
                     if started is not None:
-                        self.gallery_page1_durations.append((time.perf_counter() - started) * 1000.0)
+                        self.gallery_page1_durations.append((params["timestamp"] - started) * 1000.0)
             elif path == "/api/21st":
                 if not from_cache:
                     self.snapshot_net += 1
                     started = self._req_starts.get(req_id)
                     if started is not None:
-                        self.snapshot_durations.append((time.perf_counter() - started) * 1000.0)
+                        self.snapshot_durations.append((params["timestamp"] - started) * 1000.0)
             elif path == "/api/community":
                 if not from_cache:
                     self.community_net += 1
                     started = self._req_starts.get(req_id)
                     if started is not None:
-                        self.community_durations.append((time.perf_counter() - started) * 1000.0)
-            elif path == "/api/discover":
-                if not from_cache:
-                    self.discover_net += 1
+                        self.community_durations.append((params["timestamp"] - started) * 1000.0)
             elif path.startswith("/assets/"):
                 if from_cache:
                     self.assets_cache += 1
                 else:
                     self.assets_net += 1
-            elif path in ("/components", "/"):
-                if from_cache:
-                    self.doc_cache += 1
-                else:
-                    self.doc_net += 1
 
         cdp.on("Network.requestWillBeSent", on_request)
         cdp.on("Network.requestServedFromCache", on_cached)
@@ -372,6 +248,8 @@ def create_context(browser, origin: str, width: int, errors: list[str]):
     context.set_default_timeout(20000)
     context.add_init_script(INIT_SCRIPT)
 
+    # HTTP routing disables Chromium caching. The launch proxy enforces the
+    # origin allowlist. Audit attempts here, including failed requests.
     def on_request(request):
         url = request.url
         if not (
@@ -381,8 +259,10 @@ def create_context(browser, origin: str, width: int, errors: list[str]):
         ):
             errors.append("off-site request")
 
-    def on_ws(_ws):
-        errors.append("unexpected websocket")
+    def block_socket(_socket):
+        # A routed WebSocket stays local unless connect_to_server() is called.
+        # Calling close() synchronously in this callback can stall Playwright.
+        errors.append("blocked websocket")
 
     def on_weberror(event):
         msg = getattr(event.error, "message", "") or ""
@@ -391,9 +271,19 @@ def create_context(browser, origin: str, width: int, errors: list[str]):
         label = name if re.fullmatch("[a-zA-Z]{1,32}", name) else "error"
         errors.append("React #" + react[1] if react else "browser " + label)
 
+    def on_response(response):
+        if response.status >= 400:
+            errors.append(f"unexpected http {response.status}")
+
+    def on_failure(request):
+        if request.url.startswith(origin + "/api/") and request.failure != "net::ERR_ABORTED":
+            errors.append("failed API request")
+
     context.on("serviceworker", lambda _: errors.append("unexpected service worker"))
     context.on("request", on_request)
-    context.on("websocket", on_ws)
+    context.on("response", on_response)
+    context.on("requestfailed", on_failure)
+    context.route_web_socket("**/*", block_socket)
     context.on("weberror", on_weberror)
     return context
 
@@ -415,45 +305,39 @@ def reset_long_tasks(page) -> None:
 
 
 def wait_initial_cards(page) -> float:
-    """Wait for the first page of 24 cards including switch and tabs, then next paint."""
-    expect(page.locator(CARDS_SELECTOR)).to_have_count(24)
-    expect(page.locator('article[data-id="switch"]')).to_be_visible()
-    expect(page.locator('article[data-id="tabs"]')).to_be_attached()
-    return float(
-        page.evaluate(
-            "() => new Promise(resolve => requestAnimationFrame(() => resolve(performance.now())))"
-        )
-    )
+    page.wait_for_function("() => window.__swanBench.cardsReady > 0")
+    return float(page.evaluate("() => window.__swanBench.cardsReady"))
 
 
 def measure_first_interactive(page) -> float:
-    """Measure clicking & focusing the search input until activeElement + suggestions open + next paint."""
+    """Pointer down to a frame with a focused combobox and visible suggestions."""
     field = page.locator(SEARCH_INPUT_SELECTOR).first
-    expect(field).to_be_visible()
-    box = field.bounding_box()
-    assert box is not None
-    page.evaluate(
-        """() => {
-            const input = document.querySelector('[role=search] input')
-            window.__focusMeasure = { start: 0, done: null }
-            const finish = () => {
-                if (window.__focusMeasure.done !== null) return
-                const atFocus = performance.now()
-                requestAnimationFrame(() => {
-                    window.__focusMeasure.done = performance.now() - window.__focusMeasure.start
-                    window.__focusMeasure.focusOnly = atFocus - window.__focusMeasure.start
-                })
-            }
+    expect(field).to_have_attribute("aria-expanded", "false")
+    field.evaluate(
+        """input => {
+            window.__interactiveMs = null
             input.addEventListener('pointerdown', () => {
-                window.__focusMeasure.start = performance.now()
+                const start = performance.now()
+                const check = () => {
+                    const list = document.getElementById(input.getAttribute('aria-controls'))
+                    const option = list?.querySelector('[role=option]')
+                    if (document.activeElement === input && input.getAttribute('aria-expanded') === 'true'
+                        && list?.matches('[role=listbox]') && option?.getClientRects().length
+                        && option.checkVisibility({opacityProperty: true, visibilityProperty: true})) {
+                        window.__interactiveMs = performance.now() - start
+                    } else {
+                        requestAnimationFrame(check)
+                    }
+                }
+                requestAnimationFrame(check)
             }, { once: true, capture: true })
-            input.addEventListener('focus', finish, { once: true })
         }"""
     )
-    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    field.click()
+    page.wait_for_function("() => Number.isFinite(window.__interactiveMs)")
     expect(field).to_be_focused()
-    page.wait_for_function("() => window.__focusMeasure && window.__focusMeasure.done !== null")
-    return float(page.evaluate("() => window.__focusMeasure.done"))
+    expect(page.locator('[role=search] [role=listbox] [role=option]').first).to_be_visible()
+    return float(page.evaluate("() => window.__interactiveMs"))
 
 
 def measure_tabs_input(page) -> dict[str, float]:
@@ -507,7 +391,7 @@ def measure_tabs_input(page) -> dict[str, float]:
     )
     field.fill("tabs")
     expect(field).to_have_value("tabs")
-    expect(page.locator('article[data-id="tabs"]')).to_be_attached()
+    expect(page.locator(CARDS_SELECTOR + '[data-id="tabs"]')).to_be_attached()
     expect(page.locator('article[data-id="switch"]')).to_have_count(0)
     page.wait_for_function(
         "() => window.__searchMeasure && window.__searchMeasure.paintMatchedAt !== null && window.__searchMeasure.settledAt !== null",
@@ -529,55 +413,67 @@ def measure_tabs_input(page) -> dict[str, float]:
     return data
 
 
-def run_cold_start(browser, origin: str, width: int, errors: list[str]) -> dict:
-    context = create_context(browser, origin, width, errors)
-    try:
-        page = context.new_page()
+def measure_search(page, net: NetworkTracker) -> dict:
+    reset_long_tasks(page)
+    interactive_ms = measure_first_interactive(page)
+    search = measure_tabs_input(page)
+    tasks = read_long_tasks(page)
+    return {
+        "first_interactive_ms": interactive_ms,
+        "input_to_match_dom_ms": search["input_to_match_dom_ms"],
+        "input_to_match_paint_ms": search["input_to_match_paint_ms"],
+        "input_to_settled_ms": search["input_to_settled_ms"],
+        "snapshot_net": net.snapshot_net,
+        "snapshot_api_ms": net.snapshot_durations[0] if net.snapshot_durations else 0.0,
+        "community_net": net.community_net,
+        "community_api_ms": net.community_durations[0] if net.community_durations else 0.0,
+        "search_longtask_max_ms": tasks["max_ms"],
+        "search_longtask_count": tasks["count"],
+        "search_tbt_ms": tasks["tbt_ms"],
+    }
+
+
+def open_catalog(page) -> float:
+    response = page.goto("/components", wait_until="domcontentloaded")
+    assert response and response.status == 200 and response.header_value("x-swan-handler") == "node"
+    expect(page.locator('head meta[name="swan-site-demo"]')).to_have_attribute("content", "1")
+    return wait_initial_cards(page)
+
+
+def measure_new_tab(context, origin: str, condition: str) -> dict:
+    with context.new_page() as page:
         cdp = context.new_cdp_session(page)
-        net = NetworkTracker(origin, errors)
+        net = NetworkTracker(origin)
         net.attach(cdp)
+        if condition == "http_cache_miss":
+            cdp.send("Network.clearBrowserCache")
 
-        t0 = time.perf_counter()
-        resp = page.goto("/components", wait_until="domcontentloaded")
-        assert resp and resp.status == 200
-        wait_initial_cards(page)
-        cards_ready_ms = (time.perf_counter() - t0) * 1000.0
+        cards_ready_ms = open_catalog(page)
         load_lt = read_long_tasks(page)
-        load_gallery_net = net.gallery_page1_net
-        load_gallery_cache = net.gallery_page1_cache
-        load_assets_net = net.assets_net
-        load_assets_cache = net.assets_cache
-        gallery_api_ms = net.gallery_page1_durations[0] if net.gallery_page1_durations else 0.0
-
-        reset_long_tasks(page)
-        interactive_ms = measure_first_interactive(page)
-        search_metrics = measure_tabs_input(page)
-        search_lt = read_long_tasks(page)
-
+        # CDP reports memory and disk hits separately from network responses.
+        # Require evidence for each sample before putting it in a comparison.
+        if condition == "http_cache_hit":
+            if not net.assets_cache:
+                raise RuntimeError("Primed tab had no cached asset responses")
+        elif net.assets_cache or not net.assets_net:
+            raise RuntimeError(f"{condition} expected network assets and zero cached assets")
         return {
             "cards_ready_ms": cards_ready_ms,
-            "gallery_api_ms": gallery_api_ms,
-            "first_interactive_ms": interactive_ms,
-            "input_to_match_dom_ms": search_metrics["input_to_match_dom_ms"],
-            "input_to_match_paint_ms": search_metrics["input_to_match_paint_ms"],
-            "input_to_settled_ms": search_metrics["input_to_settled_ms"],
-            "gallery_page1_net": load_gallery_net,
-            "gallery_page1_cache": load_gallery_cache,
-            "snapshot_net": net.snapshot_net,
-            "snapshot_api_ms": net.snapshot_durations[0] if net.snapshot_durations else 0.0,
-            "community_net": net.community_net,
-            "community_api_ms": net.community_durations[0] if net.community_durations else 0.0,
-            "assets_net": load_assets_net,
-            "assets_cache": load_assets_cache,
+            "gallery_api_ms": net.gallery_page1_durations[0] if net.gallery_page1_durations else 0.0,
+            "gallery_page1_net": net.gallery_page1_net,
+            "gallery_page1_cache": net.gallery_page1_cache,
+            "assets_net": net.assets_net,
+            "assets_cache": net.assets_cache,
             "load_longtask_max_ms": load_lt["max_ms"],
             "load_longtask_count": load_lt["count"],
             "load_tbt_ms": load_lt["tbt_ms"],
-            "search_longtask_max_ms": search_lt["max_ms"],
-            "search_longtask_count": search_lt["count"],
-            "search_tbt_ms": search_lt["tbt_ms"],
+            **measure_search(page, net),
         }
-    finally:
-        context.close()
+
+
+def run_cold_start(browser, origin: str, width: int, errors: list[str]) -> dict:
+    with create_context(browser, origin, width, errors) as context:
+        return measure_new_tab(context, origin, "cold_start")
 
 
 def run_js_session_return(browser, origin: str, width: int, errors: list[str]) -> dict:
@@ -585,12 +481,10 @@ def run_js_session_return(browser, origin: str, width: int, errors: list[str]) -
     try:
         page = context.new_page()
         cdp = context.new_cdp_session(page)
-        net = NetworkTracker(origin, errors)
+        net = NetworkTracker(origin)
         net.attach(cdp)
 
-        resp = page.goto("/components", wait_until="domcontentloaded")
-        assert resp and resp.status == 200
-        wait_initial_cards(page)
+        open_catalog(page)
         session_before = page.evaluate("() => window.__swanBench.sessionId")
         # Allow initial page-1 cache & idle glass initialization to settle before leaving.
         page.wait_for_timeout(800)
@@ -618,7 +512,8 @@ def run_js_session_return(browser, origin: str, width: int, errors: list[str]) -
                     if (m.clickAt === null || m.domAt !== null) return
                     const cards = document.querySelectorAll(cardsSel)
                     const hasSwitch = !!document.querySelector(cardsSel + '[data-id="switch"]')
-                    if (cards.length === 24 && hasSwitch) {
+                    const hasTabs = !!document.querySelector(cardsSel + '[data-id="tabs"]')
+                    if (cards.length === 24 && hasSwitch && hasTabs) {
                         m.domAt = performance.now()
                         requestAnimationFrame(() => {
                             m.paintAt = performance.now()
@@ -638,7 +533,7 @@ def run_js_session_return(browser, origin: str, width: int, errors: list[str]) -
 
         all_link.click()
         expect(page.locator(CARDS_SELECTOR)).to_have_count(24)
-        expect(page.locator('article[data-id="switch"]')).to_be_visible()
+        expect(page.locator(CARDS_SELECTOR + '[data-id="switch"]')).to_be_visible()
         page.wait_for_function(
             "() => window.__returnMeasure && window.__returnMeasure.paintAt !== null",
             timeout=15000,
@@ -656,105 +551,29 @@ def run_js_session_return(browser, origin: str, width: int, errors: list[str]) -
         )
         assert ret["sessionId"] == session_before, "SPA session reloaded unexpectedly on return"
         return_lt = read_long_tasks(page)
-        return_gallery_net = net.gallery_page1_net
-        return_gallery_cache = net.gallery_page1_cache
-
-        reset_long_tasks(page)
-        interactive_ms = measure_first_interactive(page)
-        search_metrics = measure_tabs_input(page)
-        search_lt = read_long_tasks(page)
-
         return {
             "return_dom_ms": float(ret["return_dom_ms"]),
             "return_paint_ms": float(ret["return_paint_ms"]),
-            "first_interactive_ms": interactive_ms,
-            "input_to_match_dom_ms": search_metrics["input_to_match_dom_ms"],
-            "input_to_match_paint_ms": search_metrics["input_to_match_paint_ms"],
-            "input_to_settled_ms": search_metrics["input_to_settled_ms"],
-            "gallery_page1_net": return_gallery_net,
-            "gallery_page1_cache": return_gallery_cache,
-            "snapshot_net": net.snapshot_net,
-            "snapshot_api_ms": net.snapshot_durations[0] if net.snapshot_durations else 0.0,
-            "community_net": net.community_net,
-            "community_api_ms": net.community_durations[0] if net.community_durations else 0.0,
+            "gallery_page1_net": net.gallery_page1_net,
+            "gallery_page1_cache": net.gallery_page1_cache,
             "return_longtask_max_ms": return_lt["max_ms"],
             "return_longtask_count": return_lt["count"],
             "return_tbt_ms": return_lt["tbt_ms"],
-            "search_longtask_max_ms": search_lt["max_ms"],
-            "search_longtask_count": search_lt["count"],
-            "search_tbt_ms": search_lt["tbt_ms"],
+            **measure_search(page, net),
         }
     finally:
         context.close()
 
 
 def run_http_cache_pair(browser, origin: str, width: int, errors: list[str]) -> tuple[dict, dict]:
-    """Measure warm HTTP cache vs cleared HTTP cache in the same BrowserContext with fresh JS runtimes."""
-    context = create_context(browser, origin, width, errors)
-    try:
-        # Step 1: Prime HTTP cache in a disposable tab, then close it so JS state is completely gone.
-        prime = context.new_page()
-        resp = prime.goto("/components", wait_until="load")
-        assert resp and resp.status == 200
-        wait_initial_cards(prime)
-        prime.close()
-
-        def measure_new_tab(*, clear_cache: bool) -> dict:
-            page = context.new_page()
-            try:
-                cdp = context.new_cdp_session(page)
-                net = NetworkTracker(origin, errors)
-                net.attach(cdp)
-                if clear_cache:
-                    cdp.send("Network.clearBrowserCache")
-
-                t0 = time.perf_counter()
-                r = page.goto("/components", wait_until="domcontentloaded")
-                assert r and r.status == 200
-                wait_initial_cards(page)
-                cards_ready_ms = (time.perf_counter() - t0) * 1000.0
-                load_lt = read_long_tasks(page)
-                load_gallery_net = net.gallery_page1_net
-                load_gallery_cache = net.gallery_page1_cache
-                load_assets_net = net.assets_net
-                load_assets_cache = net.assets_cache
-                gallery_api_ms = net.gallery_page1_durations[0] if net.gallery_page1_durations else 0.0
-
-                reset_long_tasks(page)
-                interactive_ms = measure_first_interactive(page)
-                search_metrics = measure_tabs_input(page)
-                search_lt = read_long_tasks(page)
-
-                return {
-                    "cards_ready_ms": cards_ready_ms,
-                    "gallery_api_ms": gallery_api_ms,
-                    "first_interactive_ms": interactive_ms,
-                    "input_to_match_dom_ms": search_metrics["input_to_match_dom_ms"],
-                    "input_to_match_paint_ms": search_metrics["input_to_match_paint_ms"],
-                    "input_to_settled_ms": search_metrics["input_to_settled_ms"],
-                    "gallery_page1_net": load_gallery_net,
-                    "gallery_page1_cache": load_gallery_cache,
-                    "snapshot_net": net.snapshot_net,
-                    "snapshot_api_ms": net.snapshot_durations[0] if net.snapshot_durations else 0.0,
-                    "community_net": net.community_net,
-                    "community_api_ms": net.community_durations[0] if net.community_durations else 0.0,
-                    "assets_net": load_assets_net,
-                    "assets_cache": load_assets_cache,
-                    "load_longtask_max_ms": load_lt["max_ms"],
-                    "load_longtask_count": load_lt["count"],
-                    "load_tbt_ms": load_lt["tbt_ms"],
-                    "search_longtask_max_ms": search_lt["max_ms"],
-                    "search_longtask_count": search_lt["count"],
-                    "search_tbt_ms": search_lt["tbt_ms"],
-                }
-            finally:
-                page.close()
-
-        hit = measure_new_tab(clear_cache=False)
-        miss = measure_new_tab(clear_cache=True)
+    """Keep the HTTP cache while discarding the JS runtime after every navigation."""
+    with create_context(browser, origin, width, errors) as context:
+        with context.new_page() as prime:
+            open_catalog(prime)
+            prime.wait_for_load_state("load")
+        hit = measure_new_tab(context, origin, "http_cache_hit")
+        miss = measure_new_tab(context, origin, "http_cache_miss")
         return hit, miss
-    finally:
-        context.close()
 
 
 def percentile(values: list[float], p: float) -> float:
@@ -841,8 +660,7 @@ def find_chromium_executable(playwright) -> str | None:
     return None
 
 
-def launch_browser(playwright, origins: list[str], executable_path: str | None = None):
-    bypass = ";".join(["<-loopback>", *origins])
+def launch_browser(playwright, origin: str, executable_path: str | None = None):
     exe = executable_path or find_chromium_executable(playwright)
     kwargs = {
         "headless": True,
@@ -850,7 +668,7 @@ def launch_browser(playwright, origins: list[str], executable_path: str | None =
             "--disable-background-networking",
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
             "--proxy-server=http://blocked.invalid",
-            f"--proxy-bypass-list={bypass}",
+            f"--proxy-bypass-list=<-loopback>;{origin}",
         ],
     }
     if exe:
@@ -912,14 +730,19 @@ def benchmark_targets(
         "search_longtask_count",
     ]
 
-    fixtures = []
+    browsers = {}
     origins: dict[str, str] = {}
-    commits: dict[str, str] = {}
+    builds: dict[str, str] = {}
     raw: dict[str, dict[str, dict[str, list[dict]]]] = {}
     errors: dict[str, list[str]] = {}
 
     for label, root in targets:
-        commits[label] = short_commit(root)
+        public = root / "liquid-glass" / ".output" / "public"
+        if not (root / "backend/tools/fixture/run.mjs").is_file() or not all(
+            (public / name).is_file() for name in ("index.html", "components.html")
+        ):
+            raise SystemExit(f"{label} requires a pre-built checkout with the local site fixture")
+        builds[label] = hashlib.sha256((public / "components.html").read_bytes()).hexdigest()
         raw[label] = {
             str(w): {
                 "cold_start": [],
@@ -931,56 +754,50 @@ def benchmark_targets(
         }
         errors[label] = []
 
-    try:
+    with ExitStack() as stack:
         for label, root in targets:
-            cm = start_fixture(root)
-            origin = cm.__enter__()
-            fixtures.append(cm)
-            origins[label] = origin
-            print(f"[fixture] ready: {label} ({commits[label]})", flush=True)
+            origins[label] = stack.enter_context(start_fixture(root))
+            print(f"[fixture] ready: {label} ({builds[label][:12]})")
 
-        with sync_playwright() as pw:
-            with launch_browser(pw, list(origins.values()), executable_path=executable_path) as browser:
-                browser_version = browser.version
-                print(
-                    f"[env] Chromium {browser_version} | Python {platform.python_version()} | "
-                    f"warmup={warmup}, rounds={rounds}, viewports={viewports}",
-                    flush=True,
-                )
-                for width in viewports:
-                    total_iters = warmup + rounds
-                    for step in range(total_iters):
-                        is_warmup = step < warmup
-                        round_no = (step + 1) if is_warmup else (step - warmup + 1)
-                        phase_tag = f"warmup {round_no}/{warmup}" if is_warmup else f"round {round_no}/{rounds}"
-                        # Counterbalance execution order across rounds (AB, BA, AB, BA...)
-                        order = targets if (step % 2 == 0) else list(reversed(targets))
-                        for label, _root in order:
-                            origin = origins[label]
-                            errs = errors[label]
-                            cold = run_cold_start(browser, origin, width, errs)
-                            js_ret = run_js_session_return(browser, origin, width, errs)
-                            http_hit, http_miss = run_http_cache_pair(browser, origin, width, errs)
-                            if not is_warmup:
-                                bucket = raw[label][str(width)]
-                                bucket["cold_start"].append(cold)
-                                bucket["js_session_return"].append(js_ret)
-                                bucket["http_cache_hit"].append(http_hit)
-                                bucket["http_cache_miss"].append(http_miss)
-                            print(
-                                f"[{width}px {phase_tag}] {label}({commits[label]}): "
-                                f"cold={cold['cards_ready_ms']:.1f}ms "
-                                f"cold_tabs={cold['input_to_match_paint_ms']:.1f}ms "
-                                f"ret={js_ret['return_paint_ms']:.1f}ms "
-                                f"ret_tabs={js_ret['input_to_match_paint_ms']:.1f}ms "
-                                f"http_hit={http_hit['cards_ready_ms']:.1f}ms "
-                                f"http_miss={http_miss['cards_ready_ms']:.1f}ms",
-                                flush=True,
-                            )
-    finally:
-        for cm in reversed(fixtures):
-            cm.__exit__(None, None, None)
-
+        pw = stack.enter_context(sync_playwright())
+        # Each browser can reach just its own ephemeral fixture port.
+        for label, origin in origins.items():
+            browsers[label] = stack.enter_context(launch_browser(pw, origin, executable_path))
+        browser_version = browsers[targets[0][0]].version
+        print(
+            f"[env] Chromium {browser_version} | Python {platform.python_version()} | "
+            f"warmup={warmup}, rounds={rounds}, viewports={viewports}",
+        )
+        for width in viewports:
+            total_iters = warmup + rounds
+            for step in range(total_iters):
+                is_warmup = step < warmup
+                round_no = (step + 1) if is_warmup else (step - warmup + 1)
+                phase_tag = f"warmup {round_no}/{warmup}" if is_warmup else f"round {round_no}/{rounds}"
+                # Counterbalance execution order across rounds (AB, BA, AB, BA...)
+                order = targets if (step % 2 == 0) else list(reversed(targets))
+                for label, _root in order:
+                    browser = browsers[label]
+                    origin = origins[label]
+                    errs = errors[label]
+                    cold = run_cold_start(browser, origin, width, errs)
+                    js_ret = run_js_session_return(browser, origin, width, errs)
+                    http_hit, http_miss = run_http_cache_pair(browser, origin, width, errs)
+                    if not is_warmup:
+                        bucket = raw[label][str(width)]
+                        bucket["cold_start"].append(cold)
+                        bucket["js_session_return"].append(js_ret)
+                        bucket["http_cache_hit"].append(http_hit)
+                        bucket["http_cache_miss"].append(http_miss)
+                    print(
+                        f"[{width}px {phase_tag}] {label}({builds[label][:12]}): "
+                        f"cold={cold['cards_ready_ms']:.1f}ms "
+                        f"cold_tabs={cold['input_to_match_paint_ms']:.1f}ms "
+                        f"ret={js_ret['return_paint_ms']:.1f}ms "
+                        f"ret_tabs={js_ret['input_to_match_paint_ms']:.1f}ms "
+                        f"http_hit={http_hit['cards_ready_ms']:.1f}ms "
+                        f"http_miss={http_miss['cards_ready_ms']:.1f}ms",
+                    )
     summary = {
         "env": {
             "os": platform.platform(),
@@ -992,7 +809,7 @@ def benchmark_targets(
             "viewports": viewports,
             "alternation": "AB/BA counterbalanced per round" if len(targets) > 1 else "single target",
         },
-        "targets": {label: {"commit": commits[label]} for label, _ in targets},
+        "targets": {label: {"components_html_sha256": builds[label]} for label, _ in targets},
         "errors": {label: {"count": len(errs), "samples": errs[:20]} for label, errs in errors.items()},
         "results": {},
     }
@@ -1019,72 +836,11 @@ def print_summary(summary: dict) -> None:
     )
     for label, meta in summary["targets"].items():
         err = summary["errors"][label]
-        print(f"Target {label}: commit={meta['commit']}, errors={err['count']}")
+        print(f"Target {label}: components.html SHA-256={meta['components_html_sha256']}, errors={err['count']}")
     for width in env["viewports"]:
         w = str(width)
         print(f"\n--- Viewport {width}x875 ---")
-        for cond, keys in (
-            (
-                "cold_start",
-                [
-                    "cards_ready_ms",
-                    "gallery_api_ms",
-                    "first_interactive_ms",
-                    "input_to_match_dom_ms",
-                    "input_to_match_paint_ms",
-                    "input_to_settled_ms",
-                    "snapshot_api_ms",
-                    "community_api_ms",
-                    "load_longtask_max_ms",
-                    "search_longtask_max_ms",
-                ],
-            ),
-            (
-                "js_session_return",
-                [
-                    "return_dom_ms",
-                    "return_paint_ms",
-                    "first_interactive_ms",
-                    "input_to_match_dom_ms",
-                    "input_to_match_paint_ms",
-                    "input_to_settled_ms",
-                    "snapshot_api_ms",
-                    "community_api_ms",
-                    "return_longtask_max_ms",
-                    "search_longtask_max_ms",
-                ],
-            ),
-            (
-                "http_cache_hit",
-                [
-                    "cards_ready_ms",
-                    "gallery_api_ms",
-                    "first_interactive_ms",
-                    "input_to_match_dom_ms",
-                    "input_to_match_paint_ms",
-                    "input_to_settled_ms",
-                    "snapshot_api_ms",
-                    "community_api_ms",
-                    "load_longtask_max_ms",
-                    "search_longtask_max_ms",
-                ],
-            ),
-            (
-                "http_cache_miss",
-                [
-                    "cards_ready_ms",
-                    "gallery_api_ms",
-                    "first_interactive_ms",
-                    "input_to_match_dom_ms",
-                    "input_to_match_paint_ms",
-                    "input_to_settled_ms",
-                    "snapshot_api_ms",
-                    "community_api_ms",
-                    "load_longtask_max_ms",
-                    "search_longtask_max_ms",
-                ],
-            ),
-        ):
+        for cond in ("cold_start", "js_session_return", "http_cache_hit", "http_cache_miss"):
             print(f"  [{cond}]")
             for label in summary["targets"]:
                 block = summary["results"][label][w][cond]
@@ -1100,12 +856,11 @@ def print_summary(summary: dict) -> None:
                         f" assets(net={c['assets_net']['total']},cache={c['assets_cache']['total']})"
                     )
                 print(
-                    f"    {label}({summary['targets'][label]['commit']}): "
+                    f"    {label}({summary['targets'][label]['components_html_sha256'][:12]}): "
                     f"n={block['samples']} gallery_p1(net={gal_net},cache={gal_cache}) "
                     f"snapshot_net={snap_net} community_net={comm_net}{assets_str}"
                 )
-                for k in keys:
-                    s = m[k]
+                for k, s in m.items():
                     out_str = f" outliers={s['outliers']}" if s["outliers"] else ""
                     print(
                         f"      {k:26s} p50={s['p50']:7.2f}ms  p95={s['p95']:7.2f}ms  "
@@ -1114,23 +869,13 @@ def print_summary(summary: dict) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--single", action="store_true", help="Measure only a single worktree root.")
-    parser.add_argument("--root", type=Path, help="Single worktree root (implies --single).")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--single", action="store_true", help="Measure only one pre-built checkout (default).")
+    parser.add_argument("--root", type=Path, help="Pre-built checkout root (implies --single).")
     parser.add_argument("--baseline-root", type=Path, help="Pre-built baseline repository root.")
     parser.add_argument("--candidate-root", type=Path, help="Pre-built candidate repository root.")
     parser.add_argument("--baseline-label", default="baseline", help="Label for baseline target.")
     parser.add_argument("--candidate-label", default="candidate", help="Label for candidate target.")
-    parser.add_argument(
-        "--baseline-ref",
-        default=DEFAULT_BASELINE_REF,
-        help=f"Git ref for temporary baseline worktree (default: {DEFAULT_BASELINE_REF}).",
-    )
-    parser.add_argument(
-        "--candidate-ref",
-        default=DEFAULT_CANDIDATE_REF,
-        help=f"Git ref for temporary candidate worktree (default: {DEFAULT_CANDIDATE_REF}).",
-    )
     parser.add_argument("--rounds", type=int, default=12, help="Measured rounds per viewport (default: 12).")
     parser.add_argument("--warmup", type=int, default=2, help="Warmup rounds per viewport (default: 2).")
     parser.add_argument(
@@ -1152,32 +897,24 @@ def main() -> int:
     if args.warmup < 0:
         raise SystemExit("--warmup must be >= 0")
     viewports = [int(v.strip()) for v in args.viewports.split(",") if v.strip()]
-    if not viewports:
-        raise SystemExit("--viewports must list at least one width")
+    if not viewports or min(viewports) <= 0 or len(set(viewports)) != len(viewports):
+        raise SystemExit("--viewports must list distinct positive widths")
 
-    if args.single or args.root:
-        target_root = (args.root or REPO_ROOT).resolve()
-        targets = [(short_commit(target_root), target_root)]
-        summary = benchmark_targets(targets, viewports, args.warmup, args.rounds, executable_path=args.executable_path)
-    elif args.baseline_root or args.candidate_root:
+    if args.baseline_root or args.candidate_root:
+        if args.single or args.root:
+            raise SystemExit("Do not combine --single or --root with comparison paths.")
         if not (args.baseline_root and args.candidate_root):
             raise SystemExit("Provide both --baseline-root and --candidate-root.")
+        if args.baseline_label == args.candidate_label:
+            raise SystemExit("Comparison labels must be distinct.")
         targets = [
             (args.baseline_label, args.baseline_root.resolve()),
             (args.candidate_label, args.candidate_root.resolve()),
         ]
-        summary = benchmark_targets(targets, viewports, args.warmup, args.rounds, executable_path=args.executable_path)
     else:
-        source_repo = main_repo_root(REPO_ROOT)
-        with temporary_worktree(source_repo, args.baseline_ref) as base_dir, temporary_worktree(
-            source_repo, args.candidate_ref
-        ) as cand_dir:
-            targets = [
-                (args.baseline_label, base_dir),
-                (args.candidate_label, cand_dir),
-            ]
-            summary = benchmark_targets(targets, viewports, args.warmup, args.rounds, executable_path=args.executable_path)
+        targets = [("single", (args.root or REPO_ROOT).resolve())]
 
+    summary = benchmark_targets(targets, viewports, args.warmup, args.rounds, executable_path=args.executable_path)
     print_summary(summary)
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
