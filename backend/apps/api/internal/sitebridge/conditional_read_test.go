@@ -375,13 +375,15 @@ func TestStaticConditionalAndRangeParity(t *testing.T) {
 		},
 	}
 
-	for i, step := range steps {
+	var wantTotalHits int32
+	for _, step := range steps {
+		// A filtered -run still needs earlier version changes, but skips their requests.
+		if step.switchTo != nil {
+			directUpstream.setVersion(step.switchTo)
+			bridgedUpstream.setVersion(step.switchTo)
+		}
 		t.Run(step.name, func(t *testing.T) {
-			if step.switchTo != nil {
-				directUpstream.setVersion(step.switchTo)
-				bridgedUpstream.setVersion(step.switchTo)
-			}
-
+			wantTotalHits++
 			directBefore := directUpstream.hitCount()
 			bridgedBefore := bridgedUpstream.hitCount()
 
@@ -392,7 +394,6 @@ func TestStaticConditionalAndRangeParity(t *testing.T) {
 			bridgedAfter := bridgedUpstream.hitCount()
 			directDelta := directAfter - directBefore
 			bridgedDelta := bridgedAfter - bridgedBefore
-			wantTotalHits := int32(i + 1)
 
 			if directRes.status != step.wantStatus || bridgedRes.status != step.wantStatus {
 				t.Fatalf("status mismatch: direct=%d bridged=%d want=%d",

@@ -182,6 +182,70 @@ func TestBoundedQueueAndCancellation(t *testing.T) {
 	}
 }
 
+func TestCancelActiveRevisionAndRetry(t *testing.T) {
+	// Hold A only on the first worker. Its marker survives the restart so the
+	// same revision can be retried. Echo the wire revision in the artifact.
+	c := newWorker(t, t.Context(), `
+import {createInterface} from 'node:readline';
+import {existsSync, writeFileSync} from 'node:fs';
+for await (const line of createInterface({input: process.stdin})) {
+  const {version, kind, requestId, revision, message} = JSON.parse(line);
+  if (revision === 1 && !existsSync('started')) {
+    writeFileSync('started', '1');
+    continue;
+  }
+  const artifact = {code: message.files[0].content, styles: String(revision)};
+  process.stdout.write(JSON.stringify({version, kind, requestId, revision,
+    message: {type: 'result', status: 'ok', artifact}}) + '\n');
+}
+`)
+	const (
+		a = "export default () => <b>A</b>"
+		b = "export default () => <b>B</b>"
+	)
+	type result struct {
+		artifact Artifact
+		err      error
+	}
+	compile := func(ctx context.Context, revision int64, source string) <-chan result {
+		ch := make(chan result, 1)
+		go func() {
+			got, err := c.Compile(ctx, revision, source)
+			ch <- result{got, err}
+		}()
+		return ch
+	}
+
+	worker := c.worker
+	active, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	first := compile(active, 1, a)
+	waitFor(t, func() bool {
+		_, err := os.Stat(filepath.Join(filepath.Dir(c.script), "started"))
+		return err == nil
+	})
+	second := compile(t.Context(), 2, b)
+	waitFor(t, func() bool { return len(c.admitted) == 2 })
+	cancel()
+	if got := <-first; got.err != context.Canceled || got.artifact != (Artifact{}) {
+		t.Fatalf("expected canceled A without an artifact, got error %v", got.err)
+	}
+	select {
+	case <-worker.done:
+	default:
+		t.Fatal("canceled worker still running")
+	}
+	if got := <-second; got.err != nil || got.artifact != (Artifact{Code: b, Styles: "2"}) {
+		t.Fatalf("queued B did not return its own artifact: %v", got.err)
+	}
+	if got, err := c.Compile(t.Context(), 1, a); err != nil || got != (Artifact{Code: a, Styles: "1"}) {
+		t.Fatalf("retry of A did not return its own artifact: %v", err)
+	}
+	if got, err := c.Compile(t.Context(), 2, b); err != nil || got != (Artifact{Code: b, Styles: "2"}) {
+		t.Fatalf("repeated B did not return its own artifact: %v", err)
+	}
+}
+
 func TestDeadlineInterruptsBlockedWrite(t *testing.T) {
 	c := newWorker(t, t.Context(), "setInterval(() => {}, 1000)")
 	worker := c.worker

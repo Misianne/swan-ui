@@ -2,11 +2,20 @@ import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
-import { CliError, normalizeApiUrl, onlineItem, resolveSettings } from '../src/core.mjs'
+import { ApiClient, CliError, normalizeApiUrl, onlineItem, resolveSettings } from '../src/core.mjs'
 import { LOCALES, TARGETS, promptWords } from '../src/i18n.mjs'
 import { generatePrompt, safeFence, usesLiquidGlassUpstream } from '../src/prompt.mjs'
 import { fixtureItems, startFixture } from './fixture.mjs'
 import { cleanup, invoke, tempDir } from './helpers.mjs'
+
+test('file download reports JSON HTTP errors and rejects JSON on success', async () => {
+  for (const [status, code] of [[403, 'FORBIDDEN'], [404, 'NOT_FOUND'], [503, 'API_UNAVAILABLE'], [200, 'INVALID_RESPONSE']]) {
+    const client = new ApiClient({ api: normalizeApiUrl('https://swan.example'), timeout: 1000 }, {
+      fetchImpl: async () => Response.json({ error: 'unavailable' }, { status }),
+    })
+    await assert.rejects(client.file('button', 'zh', 'index.tsx'), { code })
+  }
+})
 
 test('API URL validation accepts loopback HTTP and clean HTTPS only', () => {
   assert.equal(normalizeApiUrl('http://127.0.0.1:4186').base, 'http://127.0.0.1:4186')
