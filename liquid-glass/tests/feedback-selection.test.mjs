@@ -7,6 +7,37 @@ import * as selection from '../src/site/space/feedback-selection.ts'
 
 const { buildFeedbackQuery, nextStaffSelectionAfterAction } = selection
 
+test('刷新后只恢复同一账号、角色和线程的回复，旧请求不会删除重写的同文草稿', () => {
+  const values = new Map()
+  const storage = () => ({
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  })
+  const { createFeedbackDrafts, feedbackDraftKey } = selection
+  const first = createFeedbackDrafts(storage)
+  const key = feedbackDraftKey('a', true, 'one')
+  first.set(key, { text:'处理中' })
+  const reopened = createFeedbackDrafts(storage)
+  assert.equal(reopened.get(key).text, '处理中')
+  for (const other of [['b', true, 'one'], ['a', false, 'one'], ['a', true, 'two']]) {
+    assert.equal(reopened.get(feedbackDraftKey(...other)), undefined)
+  }
+  reopened.set(key, { text:'处理中' })
+  first.delete(key)
+  assert.equal(createFeedbackDrafts(storage).get(key).text, '处理中')
+  reopened.delete(key)
+  assert.equal(values.size, 0)
+})
+
+test('标签页禁止存储时仍可在收件箱中编辑和清除草稿', () => {
+  const drafts = selection.createFeedbackDrafts(() => { throw new Error('blocked') })
+  drafts.set('one', { text:'暂存' })
+  assert.equal(drafts.get('one').text, '暂存')
+  drafts.delete('one')
+  assert.equal(drafts.get('one'), undefined)
+})
+
 test('默认展示的反馈 A 接手后锁定 item=A，不跳到未分配队列的下一项 B', () => {
   const { nextPicked, needsRetry } = nextStaffSelectionAfterAction('', 'fb-a', 'claim')
   assert.equal(nextPicked, 'fb-a')

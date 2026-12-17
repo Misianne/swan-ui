@@ -13,7 +13,7 @@ import { Avatar, Dialog } from './preview'
 import { copyFor } from './lex'
 import { words } from './words'
 import { categories, feedbackWords } from './feedback-words'
-import { buildFeedbackQuery, createFeedbackNavigation, nextStaffSelectionAfterAction, type FeedbackAction } from './feedback-selection'
+import { buildFeedbackQuery, createFeedbackDrafts, createFeedbackNavigation, feedbackDraftKey, nextStaffSelectionAfterAction, type FeedbackAction, type FeedbackDraft } from './feedback-selection'
 import './feedback.css'
 
 type Link={id:string;title:string;path:string}
@@ -90,24 +90,23 @@ function NewRequest({desk,locale,hash}:Area&{hash:string}){
     </aside>
   </div>
 }
-type Draft={text:string}
 export function MemberFeedback(props:Area){
   const hash=useHash(),{locale,desk}=props
-  const [drafts]=useState(()=>new Map<string,Draft>())
+  const [drafts]=useState(createFeedbackDrafts)
   if(hash==='#suggest'||hash.startsWith('#feedback-new'))return <NewRequest key={hash} hash={hash} {...props}/>
-  return <FeedbackDesk locale={locale} drafts={drafts} account={desk.user.id} member={{name:desk.user.name,photo:desk.access.avatar}}
+  return <FeedbackDesk key={desk.user.id} locale={locale} drafts={drafts} account={desk.user.id} member={{name:desk.user.name,photo:desk.access.avatar}}
     initial={hash.match(/^#feedback=([a-f\d]{20})$/)?.[1]}/>
 }
 export function StaffFeedback(staff:Management){
-  const [drafts]=useState(()=>new Map<string,Draft>())
+  const [drafts]=useState(createFeedbackDrafts)
   const hash=useHash().split('/')[2]
   const filter=Object.hasOwn(scopes,hash)?hash as Scope:'waiting'
-  return <FeedbackDesk locale="zh" drafts={drafts} account={staff.account} staff={staff} start={filter} key={filter}/>
+  return <FeedbackDesk locale="zh" drafts={drafts} account={staff.account} staff={staff} start={filter} key={staff.account+':'+filter}/>
 }
 
 type DeskProps={
   locale:Locale;account:string;member?:{name:string;photo?:string};initial?:string
-  staff?:Management;start?:Scope;drafts:Map<string,Draft>
+  staff?:Management;start?:Scope;drafts:ReturnType<typeof createFeedbackDrafts>
 }
 
 // Measure the actual navigation and heading above this inbox. Their heights
@@ -222,6 +221,8 @@ function FeedbackDesk({locale,account,member,staff,start,initial,drafts}:DeskPro
   }
   const empty=rows?.total===0
   const filtered=!!query||(staff?start!=='all':scope!=='all')
+  const emptyQueue=staff&&filtered&&!query
+  const emptyTitle=emptyQueue?'当前列表已清空':filtered?t.none:t.empty
   return <div className="fb-desk" data-staff={!!staff} data-detail={!!item} ref={frame}>
     {staff?<div className="fb-head">
       <h2>{title}<span>{rows?.total??'…'}</span></h2>
@@ -258,10 +259,10 @@ function FeedbackDesk({locale,account,member,staff,start,initial,drafts}:DeskPro
         </div>
         <div className="fb-list" ref={list} aria-busy={!rows&&!failed}>
           {!rows?<State locale={locale} failed={failed} retry={retry}/>:
-            empty?<div className="fb-blank" role="status">{filtered?t.none:t.empty}</div>:
+            empty?<div className="fb-blank" role="status">{emptyTitle}</div>:
             rows.items.map(row=>{
               const active=(item||selected?.id)===row.id
-              const draft=!active&&drafts.get(account+':'+row.id)?.text
+              const draft=!active&&drafts.get(feedbackDraftKey(account,!!staff,row.id))?.text
               return <button type="button" key={row.id} data-id={row.id} aria-current={active?'true':undefined} onClick={()=>select(row.id)}>
                 <span className="fb-meta">
                   <Status row={row} t={t}/>
@@ -291,8 +292,8 @@ function FeedbackDesk({locale,account,member,staff,start,initial,drafts}:DeskPro
           !data?<State locale={locale} failed={failed} retry={retry}/>:
           <div className="fb-empty">
             <span><Icon name={query?'search':staff?'check':'feedback'} size={25}/></span>
-            <h3>{filtered?staff&&!query?'当前列表已清空':t.none:t.empty}</h3>
-            <p>{filtered?t.tryAgain:staff?'收到新反馈后，对话会出现在这里。':t.welcome}</p>
+            <h3>{emptyTitle}</h3>
+            <p>{emptyQueue?'切换筛选条件或查看全部反馈。':filtered?t.tryAgain:staff?'收到新反馈后，对话会出现在这里。':t.welcome}</p>
             {filtered?<GlassButton size="sm" onClick={reset}>{staff?'查看全部':w.reset}</GlassButton>:
               !staff&&<GlassButton size="sm" asChild><a href="#feedback-new">{t.new} <Icon name="forward" size={13}/></a></GlassButton>}
           </div>}
@@ -388,10 +389,9 @@ const prompts=[
 
 function Conversation({staff,member,locale,row,account,beginAction,reload,drafts}:PaneProps){
   const t=feedbackWords(locale),w=words(locale)
-  // Drafts live only in the mounted inbox. Never send one with an assignment.
-  const key=account+':'+row.id
+  const key=feedbackDraftKey(account,!!staff,row.id)
   // Until the first local edit, a pending send can still clear the saved draft.
-  const [edit,setEdit]=useState<Draft>()
+  const [edit,setEdit]=useState<FeedbackDraft>()
   const draft=edit??drafts.get(key)
   const note=draft?.text||''
   const input=useRef<HTMLTextAreaElement>(null)
