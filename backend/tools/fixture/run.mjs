@@ -190,6 +190,7 @@ async function exercise(db, connect, port, binary, stop) {
       const run = (publisher, writerName) => checkService({
         db, binary, port, login, backend, stop,
         site, publisher, writerName,
+        actionChecks: mode === '--check-site',
         benchmark: mode === '--benchmark-site',
         interactive: mode === '--serve' || mode === '--site',
       });

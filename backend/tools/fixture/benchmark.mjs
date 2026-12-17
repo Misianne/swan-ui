@@ -19,12 +19,6 @@ function ensure(condition, code) {
   if (!condition) throw Object.assign(new Error('Gallery benchmark failed'), { code });
 }
 
-export function comparable(body) {
-  const { refreshIn, ...fixed } = body;
-  ensure(refreshIn === null || Number.isSafeInteger(refreshIn) && refreshIn >= 0, 'BENCH_REFRESH');
-  return fixed;
-}
-
 export function statistics(values) {
   ensure(values.length > 0 && values.every(value => Number.isFinite(value) && value >= 0), 'BENCH_SAMPLES');
   const sorted = values.toSorted((a, b) => a - b);
@@ -46,8 +40,9 @@ export function validatePage(body, pageSize, requestedPage) {
 
 function responseHeaders(response, target) {
   ensure(response.status === 200 && response.cacheControl === 'no-store' &&
-    response.contentType?.startsWith('application/json') && response.noSniff === 'nosniff', 'BENCH_HEADERS');
-  if (target === 'go') ensure(response.handler === 'go', 'BENCH_HANDLER');
+    response.contentType?.split(';', 1)[0].trim() === 'application/json' && response.noSniff === 'nosniff', 'BENCH_HEADERS');
+  ensure(response.handler === (target === 'go' ? 'go' : undefined), 'BENCH_HANDLER');
+  ensure(!response.hasSetCookie, 'BENCH_COOKIE');
 }
 
 function read(port, path, signal) {
@@ -78,7 +73,8 @@ function read(port, path, signal) {
           const done = performance.now();
           resolve({ status: res.statusCode, body, cacheControl: res.headers['cache-control'],
             contentType: res.headers['content-type'], noSniff: res.headers['x-content-type-options'],
-            handler: res.headers['x-swan-handler'], encoding, bytes, decodedBytes: decoded.length,
+            handler: res.headers['x-swan-handler'], hasSetCookie: Object.hasOwn(res.headers, 'set-cookie'),
+            encoding, bytes, decodedBytes: decoded.length,
             headersMs: headersAt - begin, networkMs: bodyAt - begin, decodeMs: done - bodyAt, totalMs: done - begin });
         } catch (error) { reject(error); }
       });
@@ -91,38 +87,44 @@ function read(port, path, signal) {
 
 // Injecting the reader permits offline tests of the matrix and measurement loop.
 // The only live caller below supplies ports owned by this fixture, never URLs.
-export async function compareGallery(reader, { pageSize, rounds = 2, cycles = 3, warmup = 2 } = {}) {
+export async function compareGallery(reader, { pageSize, rounds = 2, cycles = 3, warmup = 2, signal } = {}) {
   ensure(Number.isSafeInteger(rounds) && rounds >= 2 && rounds <= 3 &&
     Number.isSafeInteger(cycles) && cycles >= 1 && cycles <= 5 &&
     Number.isSafeInteger(warmup) && warmup >= 1 && warmup <= 3, 'BENCH_OPTIONS');
   const cases = [], references = new Map(), correctness = [];
   const query = async (target, path) => {
-    const response = await reader(target, path);
+    signal?.throwIfAborted();
+    const response = await reader(target, path, signal);
+    signal?.throwIfAborted();
     responseHeaders(response, target);
+    // Neither latest nor popular has a countdown, even on an empty page.
+    ensure(response.body?.refreshIn === null, 'BENCH_REFRESH');
     return response;
   };
   const checkPair = async (group, sort, page) => {
     const path = pathFor(group, sort, page);
     const go = await query('go', path), node = await query('node', path);
-    const a = validatePage(go.body, pageSize, page), b = validatePage(node.body, pageSize, page);
-    ensure(a.last === b.last && isDeepStrictEqual(a.ids, b.ids) &&
-      isDeepStrictEqual(comparable(go.body), comparable(node.body)), 'BENCH_MISMATCH');
-    references.set(path, comparable(go.body));
-    return { path, go, details: a };
+    ensure(isDeepStrictEqual(go.body, node.body), 'BENCH_MISMATCH');
+    const details = validatePage(go.body, pageSize, page);
+    if (references.has(path)) ensure(isDeepStrictEqual(go.body, references.get(path)), 'BENCH_BASELINE_CHANGED');
+    else references.set(path, structuredClone(go.body));
+    return { path, go, details };
   };
   for (const group of groups) for (const sort of sorts) {
     const first = await checkPair(group, sort, 1);
     const last = await checkPair(group, sort, first.details.last);
+    ensure(first.go.body.total === last.go.body.total && first.go.body.revision === last.go.body.revision,
+      'BENCH_BASELINE_CHANGED');
     // Retain both positions even when a group is empty or has only one page.
     cases.push(first.path, last.path);
     correctness.push({ group, sort, total: first.go.body.total, firstPage: 1,
       lastPage: first.details.last, firstItems: first.details.ids.length, lastItems: last.details.ids.length,
       firstIdsSha256: digest(first.details.ids), lastIdsSha256: digest(last.details.ids),
-      responseSha256: digest(comparable(first.go.body)) });
+      responseSha256: digest(first.go.body) });
   }
   for (let pass = 0; pass < warmup; pass++) for (const target of ['node', 'go']) for (const path of cases) {
     const response = await query(target, path);
-    ensure(isDeepStrictEqual(comparable(response.body), references.get(path)), 'BENCH_WARMUP_CHANGED');
+    ensure(isDeepStrictEqual(response.body, references.get(path)), 'BENCH_WARMUP_CHANGED');
   }
   const measurements = [];
   for (const concurrency of [1, 4]) for (let round = 1; round <= rounds; round++) {
@@ -137,9 +139,10 @@ export async function compareGallery(reader, { pageSize, rounds = 2, cycles = 3,
           const path = tasks[next++];
           try {
             const result = await query(target, path);
-            ensure(isDeepStrictEqual(comparable(result.body), references.get(path)), 'BENCH_SAMPLE_CHANGED');
+            ensure(isDeepStrictEqual(result.body, references.get(path)), 'BENCH_SAMPLE_CHANGED');
             samples.push(result);
           } catch (error) {
+            signal?.throwIfAborted();
             const code = /^BENCH_[A-Z_]+$/.test(error.code || '') ? error.code : 'BENCH_REQUEST_FAILED';
             errors.set(code, (errors.get(code) || 0) + 1);
           }
@@ -156,28 +159,33 @@ export async function compareGallery(reader, { pageSize, rounds = 2, cycles = 3,
   // Recheck the entire matrix after timing. A changing catalog invalidates a run.
   for (const path of new Set(cases)) for (const target of ['go', 'node']) {
     const result = await query(target, path);
-    ensure(isDeepStrictEqual(comparable(result.body), references.get(path)), 'BENCH_FINAL_CHANGED');
+    ensure(isDeepStrictEqual(result.body, references.get(path)), 'BENCH_FINAL_CHANGED');
   }
   return { schema: 'swan-gallery-benchmark-v1', passed: measurements.every(row => row.errors === 0),
     workload: { groups, sorts, pageSize, positions: ['first', 'last'], cases: cases.length,
-      warmupPasses: warmup, rounds, cycles, concurrency: [1, 4], acceptEncoding: 'gzip',
+      distinctUrls: references.size, warmupPasses: warmup, rounds, cycles, concurrency: [1, 4], acceptEncoding: 'gzip',
       identity: 'one freshly seeded demo snapshot shared by both services',
       emptyGroups: [...new Set(correctness.filter(row => row.total === 0).map(row => row.group))] },
     correctness, measurements,
     limitations: ['Same-machine loopback only, not a production load or latency guarantee.',
       'networkMs includes service work and loopback transport through the complete response body.',
       'decodeMs includes decompression, UTF-8 decoding and JSON parsing in Node, not browser rendering.',
+      'The Node demo, publication source and benchmark share an event loop.',
       'Browser layout, paint, account writes, external sources, and PostgreSQL deep pagination are not measured.',
       'Fresh synthetic IDs and timestamps may vary across runs. No publication changes occur within one run.'] };
 }
 
-export async function benchmarkGallery(goPort, nodePort, { pageSize, manifestSha256 }) {
-  const deadline = AbortSignal.timeout(150_000);
-  const report = await compareGallery((target, path) => read(target === 'go' ? goPort : nodePort, path, deadline), { pageSize });
+export async function benchmarkGallery(goPort, nodePort, { pageSize, manifestSha256, stop }) {
+  stop.throwIfAborted();
+  // Capture the tested revision before timing and keep Go metadata lookup offline.
   const command = (name, args) => execFileSync(name, args, { cwd: new URL('../../../', import.meta.url),
-    windowsHide: true, encoding: 'utf8', timeout: 5000 }).trim();
-  report.environment = { platform: platform(), release: release(), arch: arch(), node: process.version,
+    env: { ...process.env, GOENV: 'off', GOWORK: 'off', GOPROXY: 'off', GOTOOLCHAIN: 'local' },
+    windowsHide: true, encoding: 'utf8', timeout: 20_000 }).trim();
+  const environment = { platform: platform(), release: release(), arch: arch(), node: process.version,
     go: command('go', ['version']), cpu: cpus()[0]?.model || 'unknown', parallelism: availableParallelism(),
     commit: command('git', ['rev-parse', 'HEAD']), manifestSha256 };
-  return report;
+  const signal = AbortSignal.any([stop, AbortSignal.timeout(150_000)]);
+  const report = await compareGallery((target, path, signal) =>
+    read(target === 'go' ? goPort : nodePort, path, signal), { pageSize, signal });
+  return { ...report, environment };
 }

@@ -69,22 +69,23 @@ export async function startSite(writer, actionChecks = false) {
     const config = { key, node: demo.address().port, feed: feed.address().port };
     return {
       config, close,
-      async benchmark(port) {
+      async benchmark(port, stop) {
+        assert(!actionChecks);
         assert(!siteBridge.port && Number.isInteger(port) && port > 0 && port <= 65535);
         siteBridge.port = port;
         const { benchmarkGallery } = await import('./benchmark.mjs');
         const report = await benchmarkGallery(port, config.node, {
-          pageSize: catalogRecord.data.pageSize, manifestSha256: catalogRecord.sha256,
+          pageSize: catalogRecord.data.pageSize, manifestSha256: catalogRecord.sha256, stop,
         });
         console.log(JSON.stringify(report));
         assert(report.passed, 'Gallery benchmark request failure');
       },
-      async verify(port, full) {
+      async verify(port) {
         assert(!siteBridge.port && Number.isInteger(port) && port > 0 && port <= 65535);
         siteBridge.port = port;
         const site = base(port), upstream = base(config.node);
         await verifySite(site, upstream, base(config.feed));
-        if (full) {
+        if (actionChecks) {
           const { verifyPages } = await import('../../../tools/pilot/site/pages.mjs');
           await verifyPages(site, upstream);
           const { verifyRoutes } = await import('../../../tools/pilot/site/routes.mjs');

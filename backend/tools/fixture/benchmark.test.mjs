@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { comparable, compareGallery, groups, sorts, statistics, validatePage } from './benchmark.mjs';
+import { compareGallery, groups, sorts, statistics, validatePage } from './benchmark.mjs';
 
 function fixture() {
   const calls = [];
@@ -13,7 +13,8 @@ function fixture() {
     const items = group === '21st' ? [] : sort === 'latest' ? rows.toReversed() : rows;
     const page = Math.min(Math.max(1, Math.ceil(items.length / 3)), requested);
     return { status: 200, cacheControl: 'no-store', noSniff: 'nosniff', contentType: 'application/json',
-      handler: target, body: { items: items.slice((page - 1) * 3, page * 3), page, total: items.length,
+      handler: target === 'go' ? 'go' : undefined, hasSetCookie: false,
+      body: { items: items.slice((page - 1) * 3, page * 3), page, total: items.length,
         revision: 7, refreshIn: null, counts: { buttons: items.length }, sources: { [group]: items.length } },
       bytes: 150, decodedBytes: 250, headersMs: 1, networkMs: 2, decodeMs: 0.5, totalMs: 2.5,
       encoding: 'gzip' };
@@ -27,6 +28,7 @@ test('固定五来源、两排序、首末页矩阵在计时前后深比较，�
   assert.equal(report.correctness.length, 10);
   assert.deepEqual(report.workload.emptyGroups, ['21st']);
   assert.equal(report.workload.cases, 20);
+  assert.equal(report.workload.distinctUrls, 18);
   for (const row of report.correctness) {
     assert.equal(row.total, row.group === '21st' ? 0 : 7);
     assert.equal(row.lastPage, row.group === '21st' ? 1 : 3);
@@ -57,6 +59,7 @@ test('比较拒绝不一致条目、总数、重复 ID、错误状态和缺少�
     result => { result.cacheControl = undefined; },
     result => { result.noSniff = undefined; },
     result => { result.contentType = 'text/plain'; },
+    result => { result.contentType = 'application/jsonp'; },
     result => { result.handler = 'node'; },
   ]) {
     const source = fixture();
@@ -66,6 +69,63 @@ test('比较拒绝不一致条目、总数、重复 ID、错误状态和缺少�
       return result;
     }, { pageSize: 3, cycles: 1 }), /Gallery benchmark failed/);
   }
+});
+
+test('两种排序均要求原始 refreshIn 为 null，即使双方返回相同倒计时也拒绝', async () => {
+  for (const sort of sorts) for (const value of [0, 1500, undefined]) {
+    const source = fixture();
+    await assert.rejects(compareGallery(async (target, path) => {
+      const result = await source.read(target, path);
+      if (path.includes('sort=' + sort)) {
+        if (value === undefined) delete result.body.refreshIn;
+        else result.body.refreshIn = value;
+      }
+      return result;
+    }, { pageSize: 3 }), { code: 'BENCH_REFRESH' });
+  }
+});
+
+test('直连 Node 不得带处理器标记，双方均不得设置 Cookie', async () => {
+  for (const [side, headers, code] of [
+    ['node', { handler: 'go' }, 'BENCH_HANDLER'],
+    ['node', { handler: 'node' }, 'BENCH_HANDLER'],
+    ['go', { handler: undefined }, 'BENCH_HANDLER'],
+    ['node', { hasSetCookie: true }, 'BENCH_COOKIE'],
+    ['go', { hasSetCookie: true }, 'BENCH_COOKIE'],
+  ]) {
+    const source = fixture();
+    await assert.rejects(compareGallery(async (target, path) => {
+      const result = await source.read(target, path);
+      if (target === side) Object.assign(result, headers);
+      return result;
+    }, { pageSize: 3 }), { code });
+  }
+});
+
+test('首页与末页 URL 重复时保留首次结果，即使双方一起变化也在预热前失败', async () => {
+  const source = fixture();
+  let visits = 0;
+  await assert.rejects(compareGallery(async (target, path) => {
+    const result = await source.read(target, path);
+    if (path.includes('group=21st') && ++visits > 2) result.body.counts.buttons++;
+    return result;
+  }, { pageSize: 3 }), { code: 'BENCH_BASELINE_CHANGED' });
+  assert.equal(visits, 4);
+});
+
+test('停止信号传给计时请求，取消后不再发请求或将中断计入普通失败', async () => {
+  const source = fixture(), stop = new AbortController();
+  // 40 comparisons, 40 warmups and 80 serial samples precede the first concurrent batch.
+  let calls = 0;
+  await assert.rejects(compareGallery(async (target, path, signal) => {
+    assert.equal(signal, stop.signal);
+    if (++calls <= 160) return source.read(target, path);
+    return new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      if (calls === 164) stop.abort();
+    });
+  }, { pageSize: 3, cycles: 1, warmup: 1, signal: stop.signal }), { name: 'AbortError' });
+  assert.equal(calls, 164);
 });
 
 test('最后一次复核拒绝计时后变化的目录，避免发布不一致的结果', async () => {
@@ -115,8 +175,6 @@ test('统计明确使用最近秩，校验零值和有界测量参数', async ()
   assert.deepEqual(statistics([4, 1, 3, 2]), { min: 1, p50: 2, p95: 4, max: 4 });
   assert.deepEqual(statistics([0]), { min: 0, p50: 0, p95: 0, max: 0 });
   for (const values of [[], [-1], [NaN], [Infinity]]) assert.throws(() => statistics(values));
-  assert.deepEqual(comparable({ refreshIn: null, total: 0 }), { total: 0 });
-  assert.throws(() => comparable({ refreshIn: -1 }));
   assert.throws(() => validatePage({ items: [], page: 2, total: 0, revision: 1 }, 3, 2));
   for (const option of [{ rounds: 1 }, { cycles: 0 }, { warmup: 0 }, { rounds: 10 }]) {
     await assert.rejects(compareGallery(fixture().read, { pageSize: 3, ...option }), /Gallery benchmark failed/);
