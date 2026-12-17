@@ -1,0 +1,20 @@
+{
+  "slug": "gradient-builder",
+  "name": "GradientBuilder",
+  "title": "多色标渐变生成器",
+  "summary": "拖动或键盘编辑 2–6 个渐变色标，切换线性与径向、调节角度，实时预览并复制 CSS background 声明。",
+  "category": "backgrounds",
+  "tags": [
+    "渐变",
+    "色标",
+    "CSS",
+    "背景",
+    "配色",
+    "gradient",
+    "color stops",
+    "background"
+  ],
+  "author": "lmy-0311",
+  "license": "MIT",
+  "entry": "index.tsx"
+}
