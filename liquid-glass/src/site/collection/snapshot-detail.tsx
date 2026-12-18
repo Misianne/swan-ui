@@ -87,7 +87,7 @@ function Viewer({ item, locale }: { item: Snapshot; locale: Locale }) {
   const file = item.files[selected]
   const t = messages[locale]
   const words = UI[locale].code
-  if (!item.image && !file) return <p className="sw-note">{t.noFiles}</p>
+  if (!item.image && !file) return <p className="sw-note" role="alert">{t.noFiles}</p>
   return <><PreviewStage locale={locale} preview={preview} resize={!!file} tabs={<>
       {file ? (
         <GlassTabs size="sm" aria-label={words.example}

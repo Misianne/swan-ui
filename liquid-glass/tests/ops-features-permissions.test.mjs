@@ -381,7 +381,7 @@ test('审核员与只读审计（及无 content.edit 角色）在首页专题下
     // 3. 点击「预览专题」打开只读预览弹窗：可切换桌面/手机预览、查看包含作品，无任何编辑表单或保存发布按钮
     const previewButtons = view.allByText('预览专题', ['button'])
     assert.equal(previewButtons.length, 2, `${roleId} 应可预览现有专题`)
-    previewButtons[0].onClick()
+    previewButtons[0].onClick({ currentTarget: previewButtons[0] })
     view.render()
 
     const dialog = view.findByType('Dialog')
@@ -410,7 +410,8 @@ test('审核员与只读审计（及无 content.edit 角色）在首页专题下
     view.render()
     assert.equal(view.findByType('Dialog'), undefined)
 
-    view.allByText('预览专题', ['button'])[1].onClick()
+    const draft = view.allByText('预览专题', ['button'])[1]
+    draft.onClick({ currentTarget: draft })
     view.render()
     assert.equal(view.findByType('Dialog')?.title, '专题只读预览')
     assert.ok(view.findByText('快捷指令面板', ['ViewLink']), `${roleId} 草稿专题预览应展示现有作品`)
@@ -419,6 +420,30 @@ test('审核员与只读审计（及无 content.edit 角色）在首页专题下
     // 4. 全程零写请求
     assert.equal(view.writeRequests, 0, `${roleId} 全程不应发出写请求`)
   }
+})
+
+test('关闭专题只读预览只在焦点丢失时回到仍可见的原按钮', () => {
+  const view = createHarness({ role: 'reviewer' })
+  view.render()
+  for (const state of ['visible', 'hidden', 'removed', 'disabled', 'moved']) {
+    const doc = { body: {} }
+    const opener = view.allByText('预览专题', ['button'])[1]
+    Object.assign(opener, {
+      ownerDocument: doc,
+      isConnected: state !== 'removed',
+      disabled: state === 'disabled',
+      getClientRects: () => state === 'hidden' ? [] : [{}],
+      focus: () => { doc.activeElement = opener },
+    })
+    opener.onClick({ currentTarget: opener })
+    view.render()
+    const afterClose = state === 'moved' ? {} : doc.body
+    view.findByType('Dialog').onClose()
+    doc.activeElement = afterClose
+    view.render()
+    assert.equal(doc.activeElement, state === 'visible' ? opener : afterClose, state)
+  }
+  assert.equal(view.writeRequests, 0)
 })
 
 test('明确传入空权限列表或空专题列表时，只读态不展示写入口和排期引导', () => {

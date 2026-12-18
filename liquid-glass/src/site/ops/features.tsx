@@ -162,6 +162,15 @@ export function Features(props:Management){
   const [edit,choose]=useState<Edition|null>()
   const [confirm,warn]=useState('')
   const [previewId,inspect]=useState('')
+  const previewOpener=useRef<HTMLButtonElement|null>(null)
+  useEffect(()=>{
+    if(previewId)return
+    const button=previewOpener.current
+    previewOpener.current=null
+    if(!button?.isConnected||button.disabled||!button.getClientRects().length)return
+    const doc=button.ownerDocument
+    if(!doc.activeElement||doc.activeElement===doc.body||doc.activeElement===doc.documentElement)button.focus()
+  },[previewId])
   const roster=useMemo(()=>new Map((data?.picks||[]).map(item=>[item.id,item])),[data?.picks])
   const commit=(body:object,label:string,done?:()=>void)=>{
     if(!editable.current)return Promise.resolve()
@@ -223,7 +232,10 @@ export function Features(props:Management){
             </GlassButtonGroup>:
               <button type="button" disabled={busy} onClick={()=>askConfirm(entry.id)}>{entry.state==='draft'||entry.state==='ended'?'删除':'撤下'}</button>}
           </>:<>
-            <button type="button" className="pm-link" onClick={()=>inspect(entry.id)}>预览专题</button>
+            <button type="button" className="pm-link" onClick={event=>{
+              previewOpener.current=event.currentTarget
+              inspect(entry.id)
+            }}>预览专题</button>
             <span className="pm-readonly-tag">只读</span>
           </>}
         </div>

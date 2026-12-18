@@ -594,6 +594,31 @@ test('连续失败后再重试恢复（runtime → 重试 → timeout → 重试
   detail.unmount()
 })
 
+test('详情 Viewer 无首图且无文件时仅播报一条对应语言的空态', async () => {
+  const source = readFileSync(new URL('../src/site/collection/snapshot-detail.tsx', import.meta.url), 'utf8')
+  const { code } = await transformWithOxc(source, 'snapshot-detail.tsx', {
+    jsx: { runtime: 'classic', pragma: 'element', pragmaFrag: 'fragment' },
+  })
+  const Viewer = runInNewContext(code.replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\nViewer', {
+    UI,
+    useState: value => [value, () => {}],
+    element: (type, props, ...children) => ({ type, props, children }),
+  })
+  const expected = {
+    zh: '此条目没有源文件。', en: 'This item has no source files.', ja: 'ソースファイルはありません。',
+    ko: '소스 파일이 없습니다.', tr: 'Bu öğenin kaynak dosyası yok.',
+  }
+  for (const locale of LOCALES) {
+    const tree = Viewer({ locale, item: makeItem({ count: 0, image: false, files: [] }) })
+    const live = liveRegionsOf(tree)
+    assert.equal(live.length, 1, locale)
+    visibleAndAccessible(live[0])
+    assert.equal(live[0].node.props.role, 'alert')
+    assert.equal(live[0].node.props['aria-live'], undefined)
+    assert.equal(textOf(live[0].node), expected[locale])
+  }
+})
+
 test('snapshot-preview.tsx 不含 UTF-8 BOM', () => {
   assert.equal(rawSource.startsWith('\uFEFF'), false)
 })
