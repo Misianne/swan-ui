@@ -37,13 +37,13 @@ test('键盘移除中间项优先落到下一项，移除末尾项落到上一�
 })
 
 test('切换作品、关闭个性化或用户已移开焦点时不得抢回焦点', () => {
-  // 正常同作品且焦点未移出推荐区
+  // 正常同作品且焦点随卡片卸载而丢失
   assert.equal(
     shouldManageDismissFocus({
       pendingSourceId: 'work-1',
       currentSourceId: 'work-1',
       personalizationEnabled: true,
-      focusOutsideSection: false,
+      focusHasMoved: false,
     }),
     true,
   )
@@ -54,7 +54,7 @@ test('切换作品、关闭个性化或用户已移开焦点时不得抢回焦�
       pendingSourceId: 'work-1',
       currentSourceId: 'work-2',
       personalizationEnabled: true,
-      focusOutsideSection: false,
+      focusHasMoved: false,
     }),
     false,
   )
@@ -65,18 +65,18 @@ test('切换作品、关闭个性化或用户已移开焦点时不得抢回焦�
       pendingSourceId: 'work-1',
       currentSourceId: 'work-1',
       personalizationEnabled: false,
-      focusOutsideSection: false,
+      focusHasMoved: false,
     }),
     false,
   )
 
-  // 用户已主动把焦点移到推荐区外部 -> 不抢回焦点
+  // 用户已主动把焦点移到区内或区外的其他控件 -> 不抢回焦点
   assert.equal(
     shouldManageDismissFocus({
       pendingSourceId: 'work-1',
       currentSourceId: 'work-1',
       personalizationEnabled: true,
-      focusOutsideSection: true,
+      focusHasMoved: true,
     }),
     false,
   )

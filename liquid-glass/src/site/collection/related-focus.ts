@@ -30,10 +30,10 @@ export function shouldManageDismissFocus(params: {
   pendingSourceId: string
   currentSourceId: string
   personalizationEnabled: boolean
-  focusOutsideSection: boolean
+  focusHasMoved: boolean
 }): boolean {
   if (params.pendingSourceId !== params.currentSourceId) return false
   if (!params.personalizationEnabled) return false
-  if (params.focusOutsideSection) return false
+  if (params.focusHasMoved) return false
   return true
 }

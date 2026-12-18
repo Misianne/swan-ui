@@ -103,12 +103,12 @@ export function Related({id,locale,fallback}:{id:string;locale:Locale;fallback?:
     pendingFocus.current=null
     const section=sectionRef.current
     const active=typeof document!=='undefined'?document.activeElement:null
-    const focusOutsideSection=!!(active&&active!==document.body&&active!==document.documentElement&&section&&!section.contains(active))
+    const focusHasMoved=!!(active&&active!==document.body&&active!==document.documentElement)
     if(!shouldManageDismissFocus({
       pendingSourceId:pending.sourceId,
       currentSourceId:id,
       personalizationEnabled:rec.prefs.enabled,
-      focusOutsideSection,
+      focusHasMoved,
     }))return
     let target:HTMLElement|null=null
     if(pending.plan.kind==='item'&&section){
@@ -206,7 +206,7 @@ export function Related({id,locale,fallback}:{id:string;locale:Locale;fallback?:
       const actions=rec.prefs.enabled?<div className="sw-rec-actions">
         <SaveComponent slug={item.id} locale={locale} title={title} recordVisit={false}/>
         <GlassButtonGroupItem className="sw-rec-dislike px-0!" data-rec-dislike={item.id} aria-label={dislike} data-swan-hint={dislike}
-          onClick={event=>dismiss(item,title,index,event.detail===0)}>
+          onClick={event=>dismiss(item,title,index,event?.detail===0)}>
           <svg aria-hidden viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
             <path d="M6 4v16M10 5.5h7.2a2 2 0 0 1 1.94 2.5l-1.35 5.7a2 2 0 0 1-1.94 1.3H10V5.5ZM10 15v4.5"/><path d="M10 5.5 8 4H4v16h4l2-1.5"/>
           </svg>
