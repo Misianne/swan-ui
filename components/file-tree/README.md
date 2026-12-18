@@ -1,8 +1,8 @@
-[天鹅 UI](../../README.md)　/　**简体中文**
+[天鹅 UI](../../README.md)　/　**简体中文** · [English](README.en.md)
 
 # File Tree · 交互式文件树
 
-按 WAI-ARIA TreeView 规范实现多级目录文件树，支持关键词即时筛选（自动展开匹配目录）、一键全部展开/折叠、方向键跨级导航及右侧文件摘要与代码片段预览。示例采用纯本地目录数据，0 外部网络请求。
+在编辑器侧栏或项目说明页中浏览多级目录。搜索会展开匹配的路径，选中文件后可查看摘要与代码片段。组件由 Misianne 原创，采用 [MIT 许可](../LICENSE)，仅依赖 React。示例使用本地模拟数据，不读取设备文件，也不发起网络请求。
 
 ## 运行示例
 
@@ -18,24 +18,45 @@ node tools/community.mjs preview file-tree
 
 ## 接入自己的目录数据
 
-从 `index.tsx` 具名导入 `FileTree` 和类型 `FileTreeProps`、`FileNode`。
+保留 `src/` 中的三个文件，在与该文件夹同级的文件中导入 `FileTree`。入口同时导出 `FileTreeProps` 和 `FileNode` 类型。每个节点的 `id` 在整棵树中应保持唯一且稳定。
+
+```tsx
+import { FileTree, type FileNode } from './src/index'
+
+const nodes: FileNode[] = [{
+  id: 'src', name: 'src', kind: 'folder',
+  children: [{
+    id: 'state', name: 'calendar-range-state-manager.tsx',
+    kind: 'file', language: 'TypeScript', snippet: 'export const days = 7',
+  }],
+}]
+
+export default function ProjectFiles() {
+  return <FileTree nodes={nodes} defaultExpandedIds={['src']} />
+}
+```
+
+传入 `selectedId`、`expandedIds` 或 `query` 时，由调用方在相应回调中更新该值。省略时由组件自行管理。
+
+当外部更新收起了当前聚焦的文件所在目录，焦点会回到最近仍可见的父目录，已选文件和预览路径保持不变。如果焦点已移到搜索框或树外控件，更新不会把它拉回文件树。
 
 | 属性 | 说明 |
 | --- | --- |
-| `nodes` | 树形节点数组（`FileNode[]`，含 `id`、`name`、`kind: 'file' \| 'folder'`、`children` 等） |
-| `selectedId` / `defaultSelectedId` | 受控或默认选中的节点 `id` |
-| `onSelect(id, node)` | 选中文件或目录时触发 |
-| `expandedIds` / `defaultExpandedIds` | 受控或默认展开的目录 `id` 数组 |
+| `nodes` | 必填的 `readonly FileNode[]`。每项包含 `id`、`name` 和 `kind`（`file` 或 `folder`），可选 `children`、`size`、`language`、`summary` 和 `snippet` |
+| `selectedId` / `defaultSelectedId` | 受控或初始选中的节点 ID，默认 `null` |
+| `onSelect(id, node)` | 点击或用 Enter、空格选中节点时触发。即使正在筛选，回调也接收原始节点及其全部子项 |
+| `expandedIds` / `defaultExpandedIds` | 受控或初始展开的目录 ID 数组，默认 `[]` |
 | `onExpandedChange(ids)` | 目录展开/收起状态变化时触发 |
-| `query` / `onQueryChange(query)` | 受控搜索词与变更回调 |
+| `query` / `onQueryChange(query)` | 搜索词默认为空字符串。输入或清空筛选时回调接收新文本 |
 | `showSearch` / `showPreview` | 是否显示顶部筛选框与右侧摘要预览面板，默认均为 `true` |
 | `disabled` | 是否禁用全部交互，默认 `false` |
 | `label` | 树形控件的无障碍标题，默认 `'交互式文件树'` |
 
 ## 操作与检查
 
-- **键盘树形导航**：支持 `ArrowDown` / `ArrowUp` 在可见节点间移动、`ArrowRight` 展开非空折叠目录或进入首个子节点、`ArrowLeft` 折叠已展开目录或跳回父目录、`Home` / `End` 跳至首尾节点、`*` 展开同级非空目录、`Enter` / `Space` 选中与切换展开。空目录不带 `aria-expanded`，不计入已展开目录数。
-- **筛选与焦点**：搜索框输入文件名、语言或说明关键词可自动展开匹配路径，筛选期间仍可手动收起目录或点「全部折叠」；点「清空」或「重置筛选」会把焦点还给搜索输入框或可操作控件。回调与详情路径始终基于原始树计算。
-- **触控与多端适配**：每个节点行、工具按钮及演示按钮热区均不小于 `44 × 44` CSS px；`<= 600px` 宽容器自动切换为上下堆叠布局，深层缩进限制递增并在树面板内部提供可控横向滚动（320px 下 8–12 层深路径仍可清晰显示文件名且不撑破页面）；支持浅色/深色模式、减少动态效果与强制高对比度。
+1. 将上例放进 320px 宽的容器。用 Tab 进入文件树，按 End 聚焦文件，再把树面板横向滚到最右，确认可以查看文件名末尾。按 Home 后应看见首行的展开箭头和 `src`。按 ↓ 返回文件，名称开头应可见。树面板可独立横滚，页面宽度保持不变。
+2. 在默认示例中搜索 `tokens`，聚焦 `docs` 后按 ← 折叠，按 → 展开，再按 → 进入首个子项。按 Enter 后预览应显示 `docs / theme-tokens.json`，点「全部折叠」后路径仍完整。点「清空」后焦点应回到搜索框。
+3. 用 ↑ 和 ↓ 移动焦点，空格选中节点，`*` 展开同级非空目录。空目录 `assets` 不显示展开箭头，也不计入展开数。点「禁用文件树」后检查搜索、选择及展开操作是否停用。
+4. 在浅色、深色和减少动态效果设置下复测。内容区宽度不超过 600px 时，预览移到文件树下方。节点行和工具按钮的触控区域至少为 44 × 44 CSS px。
 
 查看[组件设计与验收](../../docs/design.md) · [组件清单](component.json) · [MIT 许可](../LICENSE)

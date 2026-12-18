@@ -1,5 +1,5 @@
 import {
-  useEffect, useId, useMemo, useRef, useState,
+  useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type KeyboardEvent,
 } from 'react'
 import {
@@ -92,7 +92,7 @@ export function FileTree({
   const searchInputRef = useRef<HTMLInputElement>(null)
   const expandAllBtnRef = useRef<HTMLButtonElement>(null)
   const treePaneRef = useRef<HTMLDivElement>(null)
-  const pendingFocusFirstItem = useRef(false)
+  const pendingFocus = useRef<'first' | { rows: readonly FlatNode[]; index: number } | null>(null)
 
   const allFolders = useMemo(() => collectFolderIds(nodes), [nodes])
   const filtered = useMemo(() => filterTree(nodes, activeQuery), [nodes, activeQuery])
@@ -119,19 +119,38 @@ export function FileTree({
     [filtered.nodes, effectiveExpandedSet],
   )
 
-  useEffect(() => {
-    if (!pendingFocusFirstItem.current || !visibleItems.length) return
-    pendingFocusFirstItem.current = false
-    const firstId = visibleItems[0].node.id
-    setFocusedId(firstId)
-    itemRefs.current.get(firstId)?.focus()
-  }, [visibleItems])
-
   const tabStopId = useMemo(() => {
     if (focusedId && visibleItems.some(item => item.node.id === focusedId)) return focusedId
     if (activeSelectedId && visibleItems.some(item => item.node.id === activeSelectedId)) return activeSelectedId
     return visibleItems[0]?.node.id ?? null
   }, [focusedId, activeSelectedId, visibleItems])
+
+  useLayoutEffect(() => {
+    const pending = pendingFocus.current
+    pendingFocus.current = null
+    const pane = treePaneRef.current
+    if (!pending || disabled || !pane) return
+    const { activeElement, body } = pane.ownerDocument
+    if (activeElement && activeElement !== body) return
+
+    if (pending !== 'first') {
+      // Inline refs also detach on ordinary renders. Only replace a row that disappeared.
+      const { rows, index } = pending
+      if (itemRefs.current.has(rows[index].node.id)) return
+      let parent = rows[index].parentId
+      for (let i = index - 1; parent && i >= 0; i--) {
+        if (rows[i].node.id !== parent) continue
+        if (itemRefs.current.has(parent)) return focusItem(parent)
+        parent = rows[i].parentId
+      }
+    }
+    const target = pending === 'first' ? visibleItems[0]?.node.id : tabStopId
+    if (target) focusItem(target)
+    else {
+      const fallback = searchInputRef.current ?? pane.querySelector('button') ?? pane.querySelector<HTMLElement>('.ft-empty')
+      fallback?.focus()
+    }
+  })
 
   // Always resolve path and metadata from the original tree so filtering or collapsing never loses context.
   const selectedEntry = useMemo(
@@ -179,9 +198,9 @@ export function FileTree({
 
   function clearSearchAndFocus() {
     if (disabled) return
+    if (!searchInputRef.current) pendingFocus.current = 'first'
     updateQuery('')
-    if (searchInputRef.current) searchInputRef.current.focus()
-    else pendingFocusFirstItem.current = true
+    searchInputRef.current?.focus()
   }
 
   function chooseNode(item: FlatNode, toggleFolder = true) {
@@ -196,10 +215,27 @@ export function FileTree({
     }
   }
 
+  // A wide tree row can intersect the viewport even when its label is entirely off screen.
+  function revealItem(button: HTMLButtonElement) {
+    const pane = treePaneRef.current
+    if (!pane || pane.scrollWidth <= pane.clientWidth) return
+    const caret = button.querySelector<HTMLElement>('.ft-caret')
+    const name = button.querySelector<HTMLElement>('.ft-name')
+    if (!caret || !name) return
+
+    // Keep the disclosure and name together. For an oversized name, show its beginning.
+    const start = caret.offsetLeft
+    const end = name.offsetLeft + name.offsetWidth
+    if (pane.scrollLeft > start || end > pane.scrollLeft + pane.clientWidth) {
+      pane.scrollLeft = Math.max(0, Math.min(start, end - pane.clientWidth))
+    }
+  }
+
   function focusItem(id: string | null) {
-    if (!id) return
-    setFocusedId(id)
-    itemRefs.current.get(id)?.focus()
+    const button = id ? itemRefs.current.get(id) : undefined
+    if (!button) return
+    if (button.ownerDocument.activeElement === button) revealItem(button)
+    else button.focus()
   }
 
   function onItemKeyDown(event: KeyboardEvent<HTMLButtonElement>, item: FlatNode, index: number) {
@@ -220,6 +256,7 @@ export function FileTree({
     if (event.key === 'Home') {
       event.preventDefault()
       focusItem(visibleItems[0]?.node.id ?? null)
+      if (treePaneRef.current) treePaneRef.current.scrollLeft = 0
       return
     }
     if (event.key === 'End') {
@@ -334,7 +371,7 @@ export function FileTree({
       <div className={showPreview ? 'ft-body has-preview' : 'ft-body'}>
         <div ref={treePaneRef} className="ft-tree-pane">
           {visibleItems.length === 0 ? (
-            <div className="ft-empty" role="status">
+            <div className="ft-empty" role="status" tabIndex={-1}>
               <p>{nodes.length === 0 ? '暂无目录内容' : '未找到匹配的文件或目录'}</p>
               {activeQuery && (
                 <button
@@ -364,8 +401,15 @@ export function FileTree({
                   <button
                     key={node.id}
                     ref={el => {
-                      if (el) itemRefs.current.set(node.id, el)
-                      else itemRefs.current.delete(node.id)
+                      if (el) {
+                        itemRefs.current.set(node.id, el)
+                      } else {
+                        const row = itemRefs.current.get(node.id)
+                        if (row && row.ownerDocument.activeElement === row) {
+                          pendingFocus.current = { rows: visibleItems, index: idx }
+                        }
+                        itemRefs.current.delete(node.id)
+                      }
                     }}
                     type="button"
                     role="treeitem"
@@ -378,7 +422,10 @@ export function FileTree({
                     aria-posinset={item.posInSet}
                     aria-selected={selected}
                     aria-expanded={item.hasChildren ? expanded : undefined}
-                    onFocus={() => setFocusedId(node.id)}
+                    onFocus={event => {
+                      setFocusedId(node.id)
+                      if (event.currentTarget.matches(':focus-visible')) revealItem(event.currentTarget)
+                    }}
                     onClick={() => chooseNode(item, true)}
                     onKeyDown={event => onItemKeyDown(event, item, idx)}
                   >

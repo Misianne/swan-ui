@@ -215,8 +215,10 @@
 }
 
 .swan-file-tree .ft-tree-pane {
+  position: relative;
   padding: 6px;
   overflow-x: auto;
+  overscroll-behavior-x: none;
   max-width: 100%;
 }
 
@@ -279,7 +281,8 @@
 }
 
 .swan-file-tree .ft-name {
-  flex: 1 1 4.5rem;
+  flex: 0 1 auto;
+  margin-inline-end: auto;
   min-width: 4.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
