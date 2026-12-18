@@ -311,7 +311,10 @@ export function SlideNavigator({
     fromThumb: boolean,
     focusedIndex?: number
   ) => {
-    if (slides.length <= 1) return;
+    if (slides.length <= 1 || event.target !== event.currentTarget || event.defaultPrevented) return;
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+
     const baseIndex = fromThumb && focusedIndex !== undefined ? focusedIndex : activeIndex;
     const { key } = event;
     if (key === 'ArrowRight' || key === 'ArrowDown') {
