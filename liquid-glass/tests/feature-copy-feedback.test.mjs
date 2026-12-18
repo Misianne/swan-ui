@@ -536,3 +536,46 @@ test('五语文案与复制出的深链格式保持不变', async () => {
     view.unmount()
   }
 })
+
+test('第二次复制挂起未返回时立即清除上次提示，且切换专题首帧不残留旧提示', async () => {
+  const firstFeature = { id: 'feat-pending-a', title: '专题 A', summary: '', tone: 'blue', items: [], starts: 0, ends: 0 }
+  const secondFeature = { id: 'feat-pending-b', title: '专题 B', summary: '', tone: 'green', items: [], starts: 0, ends: 0 }
+  const pendingSecond = deferred()
+  let call = 0
+
+  const view = mountFeatureIntro({
+    locale: 'zh',
+    feature: firstFeature,
+    active: false,
+    clipboard: {
+      writeText() {
+        call += 1
+        return call === 1 ? Promise.resolve() : pendingSecond.promise
+      },
+    },
+  })
+
+  // 0ms 首次复制成功
+  view.getShareButton().props.onClick()
+  await flushMicrotasks()
+  assert.equal(view.getStatusText(), '链接已复制')
+
+  // 1500ms 发起第二次复制且 Promise 一直挂起：旧提示应立刻清空，10 秒后也不得滞留
+  view.clock.tick(1500)
+  view.getShareButton().props.onClick()
+  assert.equal(view.getStatusText(), '', '开始新复制请求时应立刻清空上次成功提示')
+  assert.equal(view.clock.activeCount, 0, '旧计时器已被清理')
+
+  view.clock.tick(10000)
+  assert.equal(view.getStatusText(), '', '第二次复制长期挂起 10 秒后也不应残留旧提示')
+
+  // 让第二次复制成功后再直接渲染切换到专题 B，校验切换后的第一帧（effect 触发前）不带旧提示
+  pendingSecond.resolve()
+  await flushMicrotasks()
+  assert.equal(view.getStatusText(), '链接已复制')
+
+  view.render({ feature: secondFeature })
+  assert.equal(view.getStatusText(), '', '切换专题后的首次渲染即应清空旧提示，不依赖 effect 后置补刷')
+
+  view.unmount()
+})
