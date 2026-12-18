@@ -10,6 +10,8 @@ import { turnTheme, useTheme, warmTheme } from '../theme'
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { GlobeIcon, PreferenceContent, PreferenceTriggers, TypographyPanel, useCompactWorkspace } from '../typography-menu'
 import { UI } from '../ui'
+import { Dock, MobileMenu } from '../header'
+import { Wordmark } from '../chrome'
 import { SignIn } from '../sign-in'
 import { useWalkthrough } from '../walkthrough'
 import { usePublication } from '../publication'
@@ -342,19 +344,14 @@ export function Workspace() {
       </div>:<p role="status">{identityCheck[locale][0]}</p>}
     </dialog>
     <header className="ws-top"><div>
-      <a className="ws-brand" href={home} aria-label={brand(locale)}><img src="/swan.svg" width="29" height="29" alt=""/><span>{brand(locale)}</span></a>
-      <nav>
-        <GlassButtonGroup aria-label={brand(locale)} className="bg-surface text-foreground">
-          <GlassButtonGroupItem asChild><a href={link('/components')}>{t.library}</a></GlassButtonGroupItem>
-          <GlassButtonGroupItem asChild><a href={link('/community')}>{communityName[locale]}</a></GlassButtonGroupItem>
-          <GlassButtonGroupSeparator/>
-          <GlassButtonGroupItem asChild><a href={link('/community?tab=hot')}><Icon name="hot"/>{t.hot}</a></GlassButtonGroupItem>
-        </GlassButtonGroup>
-      </nav>
+      <a className="ws-brand" href={home} aria-label={brand(locale)}><Wordmark locale={locale}/></a>
+      <div className="ws-primary hidden min-[74rem]:block">
+        <Dock locale={locale} section={null} workspace />
+      </div>
       <div className="ws-top-right">
-        {desk&&!make&&!boardToken&&<GlassButton size="sm" material="tinted" className="uc-primary ws-publish" icon={<Icon name="new"/>} onClick={()=>change('new')}>{t.newWork}</GlassButton>}
+        {desk&&!make&&!boardToken&&<GlassButton size="sm" material="tinted" className="uc-primary ws-publish" aria-label={t.newWork} icon={<Icon name="new"/>} onClick={()=>change('new')}>{t.newWork}</GlassButton>}
         <GlassDropdownMenu key={identity} tempo="quick" onPayloadChange={value=>setTopMenu(value==='type'?'type':value==='user'?'user':'language')}>
-          <GlassButtonGroup aria-label={desk ? c.hub : preferenceTitle} size="md" tempo="quick" className="ws-account bg-surface text-foreground">
+          <GlassButtonGroup aria-label={desk ? c.hub : preferenceTitle} size="sm" tempo="quick" className="ws-account bg-surface text-foreground">
             {desk&&<GlassButtonGroupItem asChild>
               <a className="sp-bell ws-glass-icon" aria-label={desk.access.unread>0?c.inbox+' · '+desk.access.unread:c.inbox} data-swan-hint={c.inbox} href="#inbox">
                 <Icon name="inbox"/>
@@ -388,6 +385,7 @@ export function Workspace() {
             <GlassDropdownMenuItem onSelect={()=>void session('logout')}><HugeiconsIcon icon={Logout01Icon} size={16}/>{t.logout}</GlassDropdownMenuItem>
           </GlassDropdownMenuContent>:<PreferenceContent locale={locale} typography={topMenu==='type'} onLanguage={switchLocale} />}
         </GlassDropdownMenu>
+        <MobileMenu locale={locale} section={null} workspace />
       </div>
     </div></header>
     <Sheet open={preferences} onOpenChange={setPreferences}>
