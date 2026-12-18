@@ -1,0 +1,20 @@
+{
+  "slug": "file-tree",
+  "name": "FileTree",
+  "title": "交互式文件树",
+  "summary": "支持 WAI-ARIA 树形键盘导航、目录关键词筛选、全部展开收起及文件摘要与代码片段预览。",
+  "category": "tables",
+  "tags": [
+    "文件树",
+    "目录树",
+    "树形视图",
+    "导航",
+    "无障碍",
+    "file-tree",
+    "tree",
+    "explorer"
+  ],
+  "author": "Misianne",
+  "license": "MIT",
+  "entry": "index.tsx"
+}
