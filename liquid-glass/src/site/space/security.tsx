@@ -1,10 +1,10 @@
 import { SwanSelect } from '@/site/controls/choice'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassTabs } from '@/components/liquid-glass'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { localizedPath, type Locale } from '../i18n'
 import { copyFor } from './lex'
 import { words } from './words'
-import { api, useData, notifyPublication } from './model'
+import { api, ApiIssue, useData, notifyPublication } from './model'
 import { clearOtherDrafts } from './lab-draft'
 import { Dialog } from './preview'
 import { Icon } from './controls'
@@ -15,7 +15,7 @@ import './legal.css'
 type Closure={graceHours:number;owner:boolean;canClose:boolean;blockers:{orders:number;payouts:number;reviews:number;cases:number;reports:number;balance:number;earnings:number;debt:number}}
 type PendingClose={dueAt:number;graceHours:number;cancelToken:string;name?:string;account?:string}
 type Security={address:string;verified:number|null;policy:Policy;sessions:number;recovery:Backup;closure?:Closure;demoResetCode?:string}
-type CodeResult={demoCode?:string;already?:boolean}
+type CodeResult={ok?:boolean;demoCode?:string;resend?:number}
 type CloseResult={ok:boolean;signedOut?:boolean;pending?:PendingClose}
 const PENDING_KEY='swan:pending-close'
 const safetyCopy={
@@ -61,131 +61,181 @@ const readPending=():PendingClose|undefined=>{
 }
 const savePending=(value:PendingClose|undefined)=>{try{if(value)sessionStorage.setItem(PENDING_KEY,JSON.stringify(value));else sessionStorage.removeItem(PENDING_KEY)}catch{/* Keep the token in component state. */}}
 
-function RecoverChoices({label,children}:{label:string;children:ReactNode}){
-  return <div className="swan-recover-choices" role="group" aria-label={label}>{children}</div>
-}
-function RecoverBack({disabled,onClick,children}:{disabled?:boolean;onClick:()=>void;children:ReactNode}){
-  return <button type="button" className="swan-recover-back" disabled={disabled} onClick={onClick}>{children}</button>
+type RecoveryStep =
+  | {kind:'email'|'key'|'cancel'|'done'|'restored'}
+  | {kind:'verify';address:string;demoCode?:string;resendAt:number}
+  | {kind:'cancelCode';name:string;address:string;demoCode?:string}
+
+function EmailCode({locale,resendAt,busy,sending,resend}:{
+  locale:Locale;resendAt:number;busy:boolean;sending:boolean;resend:()=>void
+}){
+  const c=recoveryWords(locale)
+  const id=useId()
+  const [seconds,tick]=useState(()=>Math.max(0,Math.ceil((resendAt-Date.now())/1000)))
+  useEffect(()=>{
+    const timer=window.setInterval(()=>{
+      const left=Math.max(0,Math.ceil((resendAt-Date.now())/1000))
+      tick(left)
+      if(!left)window.clearInterval(timer)
+    },1000)
+    return ()=>window.clearInterval(timer)
+  },[resendAt])
+  return <div className="swan-recover-field">
+    <div className="swan-recover-line">
+      <label htmlFor={id}>{c.emailCode}</label>
+      <button className="swan-recover-link" type="button" disabled={busy||seconds>0} onClick={resend}>
+        {sending?c.sending:c.resend}{seconds>0&&<span> ({seconds}s)</span>}
+      </button>
+    </div>
+    <PortalInput id={id} size="lg" name="code" inputMode="numeric" autoComplete="one-time-code"
+      placeholder={c.codeHint} maxLength={6} pattern="[0-9]{6}" required readOnly={busy}/>
+  </div>
 }
 
 export function Recover({locale,back}:{locale:Locale;back:()=>void}){
   const t=copyFor(locale),w=words(locale),c=recoveryWords(locale)
   const x=safetyCopy[locale] as SafetyText
-  const {data}=useData<Policy>('/api/policy')
-  const [sent,set]=useState<CodeResult>()
-  const [done,finish]=useState(false)
-  const [restored,markRestored]=useState(false)
-  const {busy,run,message,clear}=useTask(locale)
-  const [address,email]=useState('')
-  const [offline,switchTo]=useState(false)
-  const [mismatch,error]=useState(false)
+  const {data,failed,retry}=useData<Policy>('/api/policy')
+  const [step,show]=useState<RecoveryStep>({kind:'email'})
   const [pending,setPending]=useState<PendingClose>()
-  const [cancelMail,openCancel]=useState(false)
-  const [cancelSent,sendCancel]=useState<CodeResult>()
-  const [cancelAddress,changeCancelEmail]=useState('')
-  const firstField=useRef<HTMLInputElement>(null)
+  const [problem,warn]=useState<{text:string;field?:string}>()
+  const [busy,wait]=useState('')
+  const request=useRef<AbortController|null>(null)
+  const form=useRef<HTMLFormElement>(null)
+  const complete=step.kind==='done'||step.kind==='restored'
+  const cancel=step.kind==='cancel'||step.kind==='cancelCode'
+  const offline=step.kind==='key'
+  const sending=busy==='request'
   useEffect(()=>{setPending(readPending())},[])
+  useLayoutEffect(()=>()=>{request.current?.abort()},[])
   useEffect(()=>{
-    if(done||!data)return
-    const field=firstField.current
+    const field=form.current?.querySelector<HTMLElement>('input,.swan-recover-back')
     if(!field)return
+    const box=field.closest('.swan-sign-in-body')
+    if(box)box.scrollTop=0
     field.focus({preventScroll:true})
-    const box=field.closest?.('.swan-sign-in-body')
-    const target=field.closest?.('[data-glass-host]')??field
-    if(box&&typeof box.getBoundingClientRect==='function'&&typeof target.getBoundingClientRect==='function'){
-      const r=target.getBoundingClientRect(),b=box.getBoundingClientRect(),pad=12
-      if(r.top<b.top+pad)box.scrollTop-=(b.top+pad-r.top)
-      else if(r.bottom>b.bottom-pad)box.scrollTop+=(r.bottom-(b.bottom-pad))
+    const target=field.closest('[data-glass-host]')??field
+    if(box&&target.getBoundingClientRect().bottom>box.getBoundingClientRect().bottom-12){
+      target.scrollIntoView({block:'nearest'})
     }
-  },[offline,cancelMail,done,data,sent])
-  function change(useOffline:boolean){
-    clear();set(undefined);error(false);switchTo(useOffline)
+  },[step,data?.email])
+  function change(next:RecoveryStep){
+    request.current?.abort()
+    request.current=null
+    warn(undefined);wait('');show(next)
   }
-  function undoWithToken(){
-    if(!pending||busy)return
-    void run(async()=>{
-      await api('/api/reset',{action:'cancelClose',token:pending.cancelToken})
-      savePending(undefined);setPending(undefined);markRestored(true);finish(true)
-    })
+  function leave(){
+    request.current?.abort()
+    request.current=null
+    back()
   }
-  if(!done&&cancelMail)return <form key="cancel-mail" className="sp-form sp-recover" onSubmit={event=>{
-    const values=fields(event)
-    void run(async()=>{
-      if(cancelSent){
-        await api('/api/reset',{action:'cancelClose',name:values.name,address:cancelAddress,code:values.code})
-        savePending(undefined);setPending(undefined);markRestored(true);finish(true)
-      }else sendCancel(await api<CodeResult>('/api/reset',{action:'cancelCloseCode',name:values.name,address:cancelAddress}))
-    })
-  }}>
-    <p className="sp-direct">{x.mailUndoNote}</p>
-    <label>{x.name}<PortalInput ref={firstField} size="lg" name="name" type="text" defaultValue={pending?.name||''} autoComplete="username" required disabled={busy} maxLength={32}/></label>
-    <label>{x.email}<PortalInput size="lg" value={cancelAddress} required disabled={busy} type="email" autoComplete="email" maxLength={254} onChange={event=>{changeCancelEmail(event.target.value);if(!cancelSent)sendCancel(undefined)}}/></label>
-    {cancelSent&&<>
-      <p role="status">{cancelSent.demoCode?t.testing+' · '+cancelSent.demoCode:t.mailSent}</p>
-      <label>{t.code}<PortalInput size="lg" name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required/></label>
-    </>}
-    {message}
-    <Action disabled={busy}>{cancelSent?x.doCancel:x.sendCancelCode}</Action>
-    <RecoverChoices label={x.cancelIntro}>
-      <GlassButton size="lg" material="tinted" tempo="quick" disabled={busy} className="w-full bg-surface text-foreground"
-        onClick={()=>{clear();sendCancel(undefined);openCancel(false)}}>{x.backToReset}</GlassButton>
-      <RecoverBack disabled={busy} onClick={back}>{w.back}</RecoverBack>
-    </RecoverChoices>
-  </form>
-  if(!done&&offline)return <form key="offline" className="sp-form sp-recover" onSubmit={event=>{
-    const {name,code,password,again}=fields(event)
-    if(password!==again){error(true);return}
-    error(false)
-    void run(async()=>{await api('/api/reset',{action:'recover',name,code,password});finish(true)})
-  }}>
-    <p className="sp-direct">{c.approval} {data?.contact}</p>
-    <label>{c.name}<PortalInput ref={firstField} size="lg" name="name" type="text" autoComplete="username" required maxLength={32}/></label>
-    <label>{c.key}<PortalInput size="lg" name="code" type="password" autoComplete="off" minLength={24} maxLength={72} spellCheck={false} required/></label>
-    <label>{t.next}<PortalInput size="lg" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required/></label>
-    <label>{c.repeat}<PortalInput size="lg" name="again" type="password" autoComplete="new-password" minLength={8} maxLength={128} required aria-invalid={mismatch||undefined} onInput={()=>error(false)}/></label>
-    {mismatch?<p role="alert" className="sp-bad">{c.mismatch}</p>:message}
-    <Action disabled={busy}>{t.reset}</Action>
-    {data?.email?<RecoverChoices label={t.reset}>
-      <GlassButton size="lg" material="tinted" tempo="quick" disabled={busy} className="w-full bg-surface text-foreground"
-        onClick={()=>change(false)}>{c.mail}</GlassButton>
-      <RecoverBack disabled={busy} onClick={back}>{w.back}</RecoverBack>
-    </RecoverChoices>:<RecoverBack disabled={busy} onClick={back}>{w.back}</RecoverBack>}
-  </form>
-  return <form className="sp-form sp-recover" onSubmit={event=>{
-    const values=fields(event)
-    void run(async()=>{
-      if(sent){await api('/api/reset',{...values,action:'reset',address});finish(true)}
-      else set(await api<CodeResult>('/api/reset',{action:'request',address}))
-    })
-  }}>
-    {pending&&!done&&<div className="sp-closure"><strong>{x.scheduled}</strong>
+  function invalid(field:string,text:string){
+    warn({field,text})
+    form.current?.querySelector<HTMLInputElement>('input[name="'+field+'"]')?.focus()
+  }
+  async function submit(action:string,payload:Record<string,string>){
+    if(request.current)return
+    const job=new AbortController()
+    request.current=job
+    warn(undefined);wait(action)
+    try{
+      const reply=await api<CodeResult>('/api/reset',{action,...payload},undefined,job.signal)
+      if(job.signal.aborted||request.current!==job)return
+      if(action==='request'){
+        if(reply.ok!==true)throw Error()
+        const seconds=typeof reply.resend==='number'&&Number.isSafeInteger(reply.resend)&&reply.resend>0?reply.resend:60
+        show({kind:'verify',address:payload.address,demoCode:reply.demoCode,resendAt:Date.now()+seconds*1000})
+      }else if(action==='cancelCloseCode'){
+        show({kind:'cancelCode',name:payload.name,address:payload.address,demoCode:reply.demoCode})
+      }else if(action==='cancelClose'){
+        savePending(undefined);setPending(undefined);show({kind:'restored'})
+      }else show({kind:'done'})
+    }catch(error){
+      if(job.signal.aborted||request.current!==job)return
+      warn({text:error instanceof ApiIssue
+        ?error.status===429?c.rateLimited:locale==='zh'?error.message:w.failed
+        :w.failed})
+    }finally{
+      if(request.current===job){request.current=null;wait('')}
+    }
+  }
+  const alert=problem&&<p role="alert" className="sp-bad">{problem.text}</p>
+  const returnButton=<button type="button" className="swan-recover-back" onClick={leave}>{w.back}</button>
+  const addressField=<label><span>{t.address}</span>
+    <PortalInput size="lg" name="address" type="email" autoComplete="email" autoCapitalize="none"
+      maxLength={254} required readOnly={!!busy} spellCheck={false}/></label>
+  const nameField=<label><span>{c.name}</span>
+    <PortalInput size="lg" name="name" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
+      defaultValue={cancel?pending?.name:undefined} maxLength={32} minLength={2} required readOnly={!!busy}/></label>
+  const passwordField=<label><span>{t.next}</span>
+    <PortalInput size="lg" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={128}
+      placeholder={c.passwordHint} required readOnly={!!busy} aria-invalid={problem?.field==='password'||undefined}/></label>
+  return <form ref={form} key={step.kind} className="sp-form sp-recover" aria-busy={!!busy}
+    onInput={()=>warn(undefined)} onSubmit={event=>{
+      const {name,address,code,password,again}=fields(event)
+      if(busy||complete)return
+      if(step.kind==='email'){
+        if(data?.email)void submit('request',{address:address.trim()})
+      }else if(step.kind==='cancel'){
+        void submit('cancelCloseCode',{name,address:address.trim()})
+      }else if(step.kind==='cancelCode'){
+        void submit('cancelClose',{name:step.name,address:step.address,code})
+      }else{
+        if(!password.trim()||[...password].length<8)return invalid('password',c.badPassword)
+        if(step.kind==='verify')void submit('reset',{address:step.address,code,password})
+        else if(password!==again)invalid('again',c.mismatch)
+        else void submit('recover',{name:name.normalize('NFKC').trim(),code,password})
+      }
+    }}>
+    {pending&&step.kind==='email'&&<div className="sp-closure"><strong>{x.scheduled}</strong>
       <p>{x.scheduledNote} · {formatMoment(pending.dueAt,locale)}</p>
-      {data?.email?<GlassButtonGroup orientation="vertical" aria-label={x.cancelIntro} disabled={busy} className="sp-group bg-surface text-foreground">
-        <GlassButtonGroupItem onClick={undoWithToken}>{x.undoNow}</GlassButtonGroupItem>
+      {data?.email?<GlassButtonGroup orientation="vertical" aria-label={x.cancelIntro} disabled={!!busy} className="sp-group bg-surface text-foreground">
+        <GlassButtonGroupItem onClick={()=>void submit('cancelClose',{token:pending.cancelToken})}>{x.undoNow}</GlassButtonGroupItem>
         <GlassButtonGroupSeparator/>
-        <GlassButtonGroupItem onClick={()=>{clear();sendCancel(undefined);openCancel(true)}}>{x.mailUndo}</GlassButtonGroupItem>
-      </GlassButtonGroup>:<Action plain disabled={busy} click={undoWithToken}>{x.undoNow}</Action>}
+        <GlassButtonGroupItem onClick={()=>change({kind:'cancel'})}>{x.mailUndo}</GlassButtonGroupItem>
+      </GlassButtonGroup>:<Action plain disabled={!!busy} click={()=>void submit('cancelClose',{token:pending.cancelToken})}>{x.undoNow}</Action>}
     </div>}
-    {done?<p role="status">{restored?x.restored:t.saved+' · '+w.login}</p>:data&&!data.email?<p>{t.off}</p>:<>
-      <label>{t.address}<PortalInput ref={firstField} size="lg" value={address} required disabled={busy} type="email" autoComplete="email" maxLength={254} onChange={e=>{email(e.target.value);if(!sent?.already)set(undefined)}}/></label>
-      {sent&&<>
-        {!sent.already&&<p role="status">{sent.demoCode?t.testing+' · '+sent.demoCode:t.mailSent}</p>}
-        <label>{t.code}<PortalInput size="lg" name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required/></label>
-        <label>{t.next}<PortalInput size="lg" name="password" type="password" autoComplete="new-password" minLength={8} maxLength={128} required/></label>
-      </>}{message}
-      <Action disabled={busy}>{sent?t.reset:t.getCode}</Action>
-    </>}
-    {done?<RecoverBack disabled={busy} onClick={back}>{w.back}</RecoverBack>:
-      <RecoverChoices label={t.reset}>
-        <div className="swan-recover-row">
-          {(!data||data.email)&&
-            <GlassButton size="lg" material="tinted" tempo="quick" disabled={busy} className="w-full bg-surface text-foreground"
-              onClick={()=>{clear();set(sent?undefined:{already:true})}}>{sent?t.getCode:c.received}</GlassButton>}
-          <GlassButton size="lg" material="tinted" tempo="quick" disabled={busy} className="w-full bg-surface text-foreground"
-            onClick={()=>change(true)}>{c.offline}</GlassButton>
+    {complete?<p role="status">{step.kind==='restored'?x.restored:c.changed}</p>:
+      cancel?<>{step.kind==='cancelCode'?<>
+        <p role="status">{step.demoCode?t.testing+' · '+step.demoCode:t.mailSent}</p>
+        <label><span>{t.code}</span>
+          <PortalInput size="lg" name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required readOnly={!!busy}/></label>
+      </>:<><p className="sp-direct">{x.mailUndoNote}</p>{nameField}{addressField}</>}
+        {alert}
+        <Action disabled={!!busy}>{step.kind==='cancelCode'?x.doCancel:x.sendCancelCode}</Action>
+      </>:offline?<>
+        <p className="sp-direct">{c.approval} {data?.contact}</p>
+        {nameField}
+        <label><span>{c.savedKey}</span>
+          <PortalInput size="lg" name="code" type="password" autoComplete="off" minLength={24} maxLength={72}
+            spellCheck={false} readOnly={!!busy} required/></label>
+        {passwordField}
+        <label><span>{c.repeat}</span>
+          <PortalInput size="lg" name="again" type="password" autoComplete="new-password" minLength={8} maxLength={128}
+            required readOnly={!!busy} aria-invalid={problem?.field==='again'||undefined}/></label>
+        {alert}
+        <Action disabled={!!busy}>{t.reset}</Action>
+      </>:step.kind==='verify'?<>
+        <div className="swan-recover-recipient">
+          <span>{c.destination}</span><bdi>{step.address}</bdi>
+          <button type="button" className="swan-recover-link" onClick={()=>change({kind:'email'})}>{c.changeAddress}</button>
         </div>
-        <RecoverBack disabled={busy} onClick={back}>{w.back}</RecoverBack>
-      </RecoverChoices>}
+        <p role="status" className="sp-direct">{step.demoCode?t.testing+' · '+step.demoCode:c.checkEmail}</p>
+        <EmailCode key={step.resendAt} locale={locale} resendAt={step.resendAt} busy={!!busy} sending={sending}
+          resend={()=>{if(Date.now()>=step.resendAt)void submit('request',{address:step.address})}}/>
+        {passwordField}
+        {alert}
+        <Action disabled={!!busy}>{t.reset}</Action>
+      </>:<>
+        {failed?<State locale={locale} failed retry={retry}/>:data&&!data.email?<p>{t.off}</p>:addressField}
+        {alert}
+        {(!data||data.email)&&!failed&&<Action disabled={!!busy||!data}>{sending?c.sending:c.getEmailCode}</Action>}
+      </>}
+    <div className="swan-recover-choices">
+      {!complete&&(!offline||data?.email)&&<button type="button" className="swan-recover-link"
+        onClick={()=>change({kind:offline||cancel?'email':'key'})}>{cancel?x.backToReset:offline?c.mail:c.offline}</button>}
+      {returnButton}
+    </div>
   </form>
 }
 
