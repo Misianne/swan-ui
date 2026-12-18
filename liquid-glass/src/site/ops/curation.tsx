@@ -31,6 +31,12 @@ const names={new:'待筛选',submitted:'已送审',dismissed:'已忽略'}
 const candidateStates=(Object.keys(names) as (keyof typeof names)[]).map(value=>({value,label:names[value]}))
 type Tab='curate'|'picks'|'channels'
 
+function canEditContent(props:{owner?:boolean;permissions?:readonly string[]}){
+  if(props.owner)return true
+  if(props.permissions)return props.permissions.includes('*')||props.permissions.includes('content.edit')
+  return true
+}
+
 export function SourceMark({channel}:{channel?:Channel}){
   return <span className="pm-logo" data-source={channel?.feed} aria-hidden>
     {channel?.feed==='shadcn'?<svg viewBox="0 0 24 24" width={22}><path d="M4 19 19 4M12 20l8-8" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round"/></svg>:
@@ -40,6 +46,9 @@ export function SourceMark({channel}:{channel?:Channel}){
 
 export function Curate(props:Management&{tab:Tab}){
   const {tab}=props
+  const canEdit=canEditContent(props)
+  const editable=useRef(canEdit)
+  editable.current=canEdit
   const controls=useRef<HTMLDivElement>(null)
   const turn=(next:number)=>{
     jump(next)
@@ -67,7 +76,15 @@ export function Curate(props:Management&{tab:Tab}){
   const board=failed?undefined:data??previous
   const sources=board?.channels||[]
   const get=(id:string)=>sources.find(c=>c.id===id)
-  const show=(next?:Modal)=>{clear();picture('');hint('');open(next)}
+  const commit=(body:object,label:string,done?:()=>void)=>{
+    if(!editable.current)return Promise.resolve()
+    return submit(body,label,done)
+  }
+  const show=(next?:Modal)=>{
+    if(next&&!editable.current)return
+    clear();picture('');hint('');open(next)
+  }
+  const openBatch=()=>{if(editable.current)importing(true)}
   const hide=()=>{
     if(busy||converting)return
     show()
@@ -92,18 +109,24 @@ export function Curate(props:Management&{tab:Tab}){
   const total=board?.total||0
   const last=Math.max(1,Math.ceil(total/20))
   useEffect(()=>{if(data&&page>last)jump(last)},[page,last,data])
+  useEffect(()=>{
+    if(canEdit)return
+    if(modal){clear();picture('');hint('');open(undefined)}
+    if(batch)importing(false)
+  },[canEdit,modal,batch])
   return <>
     <div className="pm-head"><div><h2>{title} <small>{tab==='curate'?total:tab==='channels'?sources.length:board?.picks.length}</small></h2>
       <p>{tab==='curate'?'从原站核对作品、作者和许可，再送交投稿审核。':tab==='channels'?'内置来源支持每日增量更新，自定义来源可手动添加原站链接。':'选取已上架的设计，在社区写下你的推荐理由。'}</p></div>
-      {tab==='curate'?<GlassButtonGroup className="ops-toolbar bg-surface text-foreground" size="sm" tempo="quick" aria-label="添加到候选池" disabled={busy}>
-        <GlassButtonGroupItem onClick={()=>importing(true)}>批量添加</GlassButtonGroupItem>
+      {tab==='curate'?(canEdit?<GlassButtonGroup className="ops-toolbar bg-surface text-foreground" size="sm" tempo="quick" aria-label="添加到候选池" disabled={busy}>
+        <GlassButtonGroupItem onClick={openBatch}>批量添加</GlassButtonGroupItem>
         <GlassButtonGroupSeparator/>
         <GlassButtonGroupItem className="pm-confirm" onClick={()=>show({type:'candidate'})}><Icon name="new"/>添加候选</GlassButtonGroupItem>
-      </GlassButtonGroup>:tab==='channels'?
-        <Action click={()=>show({type:'channel'})}><Icon name="new"/> 添加来源</Action>:<ViewLink href="/community?tab=picks">查看精选页</ViewLink>}
+      </GlassButtonGroup>:<span className="pm-readonly" role="status"><Icon name="lock" size={14}/>只读权限，仅可查看与筛选候选</span>):tab==='channels'?
+        (canEdit?<Action click={()=>show({type:'channel'})}><Icon name="new"/> 添加来源</Action>:<span className="pm-readonly" role="status"><Icon name="lock" size={14}/>只读权限，仅可查看设计来源</span>):
+        <div className="pm-head-end">{!canEdit&&<span className="pm-readonly" role="status"><Icon name="lock" size={14}/>只读权限，仅可查看精选与治理</span>}<ViewLink href="/community?tab=picks">查看精选页</ViewLink></div>}
     </div>
     {!modal&&issue}
-    {batch&&<Batch ops={props} close={()=>importing(false)} done={()=>{
+    {canEdit&&batch&&<Batch ops={props} close={()=>importing(false)} done={()=>{
       importing(false);choose('');search('');resetSearch(key=>key+1);filter('new');props.changed();retry()
     }}/>}
     {tab==='curate'&&<>
@@ -128,14 +151,16 @@ export function Curate(props:Management&{tab:Tab}){
           <td><ViewLink href={row.source}>{row.title}</ViewLink><small data-swan-hint={row.source}>{row.note||new URL(row.source).pathname}</small></td>
           <td><span className="pm-source"><SourceMark channel={get(row.channel)}/>{get(row.channel)?.name}</span></td>
           <td><Pill>{categories[row.category]?.zh||'其他'}</Pill></td>
-          <td><div className="pm-actions pm-candidate-actions" data-state={state}>{state==='new'?<>
-            <button type="button" id={`${submitPrefix}-${row.id}`} className="pm-candidate-primary" disabled={busy||!get(row.channel)?.active}
-              onClick={()=>show({type:'submit',entry:row})}>整理送审</button>
-            <button type="button" className="pm-candidate-secondary" disabled={busy}
-              onClick={()=>void submit({action:'omit',id:row.id},'已移至忽略列表')}>忽略</button></>:state==='submitted'?
-              <a href="#review/pending" className="pm-candidate-review">投稿审核 →</a>:
+          <td><div className="pm-actions pm-candidate-actions" data-state={state}>{state==='submitted'?
+            <a href="#review/pending" className="pm-candidate-review">投稿审核 →</a>:
+            !canEdit?<span className="pm-readonly-tag">只读</span>:
+            state==='new'?<>
+              <button type="button" id={`${submitPrefix}-${row.id}`} className="pm-candidate-primary" disabled={busy||!get(row.channel)?.active}
+                onClick={()=>show({type:'submit',entry:row})}>整理送审</button>
+              <button type="button" className="pm-candidate-secondary" disabled={busy}
+                onClick={()=>void commit({action:'omit',id:row.id},'已移至忽略列表')}>忽略</button></>:
               <button type="button" className="pm-candidate-review" disabled={busy}
-                onClick={()=>void submit({action:'reopen',id:row.id},'已恢复候选')}>恢复</button>}</div></td>
+                onClick={()=>void commit({action:'reopen',id:row.id},'已恢复候选')}>恢复</button>}</div></td>
         </tr>)}
         </tbody></table>
         <footer><span aria-live="polite">{(page-1)*20+1}–{Math.min(page*20,total)} · 共 {total} 条</span>
@@ -147,30 +172,31 @@ export function Curate(props:Management&{tab:Tab}){
         <SourceMark channel={item}/><div><ViewLink href={item.url}>{item.name}</ViewLink>
           <p>{item.lastError||(item.checked?'最近同步 '+dateTime(item.checked):item.feed?'内置公开目录':'手动来源')}</p></div>
         <Pill tone={item.active?'ok':'quiet'}>{item.active?item.auto?'每日更新':'已启用':'已暂停'}</Pill>
-        <div className="pm-actions">{!!item.feed&&!!item.active&&<button disabled={busy} className="pm-link" onClick={()=>void submit({action:'sync',id:item.id},'目录已更新').then(retry)}>同步目录</button>}
-          <button onClick={()=>show({type:'channel',entry:item})}>设置</button></div>
+        <div className="pm-actions">{canEdit?<>{!!item.feed&&!!item.active&&<button disabled={busy} className="pm-link" onClick={()=>void commit({action:'sync',id:item.id},'目录已更新').then(retry)}>同步目录</button>}
+          <button onClick={()=>show({type:'channel',entry:item})}>设置</button></>:<span className="pm-readonly-tag">只读</span>}</div>
       </section>)}</div>
       <p className="pm-caption">同步只读公开目录标题和链接，跳过已存在的链接。不会下载源码，也不会直接公开候选。</p></>)}
-    {tab==='picks'&&board&&<GovernanceDesk data={board} busy={busy||!data} issue={issue} submit={submit}/>}
+    {tab==='picks'&&board&&<GovernanceDesk data={board} busy={busy||!data} canEdit={canEdit} issue={issue} submit={commit}/>}
     {tab==='picks'&&<div className="pm-split">
       <div className="pm-panel"><h3>已精选 · {board?.picks.length||0} / 36</h3>
         {board?board.picks.map((p,i)=><section key={p.work}>
           <span className="pm-index">{String(i+1).padStart(2,'0')}</span>
           <div><b>{p.title}</b><p>{p.online?p.note||'尚未填写推荐语':'资源已隐藏'}</p></div>
-          <div className="pm-actions"><button className="pm-link" disabled={!p.online||busy||!data} onClick={()=>show({type:'pick',entry:p})}>编辑</button><button disabled={busy||!data} onClick={()=>void submit({action:'unpick',id:p.work},'已从精选移除')}>移除</button></div></section>):wait}
+          <div className="pm-actions">{canEdit?<><button className="pm-link" disabled={!p.online||busy||!data} onClick={()=>show({type:'pick',entry:p})}>编辑</button><button disabled={busy||!data} onClick={()=>void commit({action:'unpick',id:p.work},'已从精选移除')}>移除</button></>:<span className="pm-readonly-tag">只读</span>}</div></section>):wait}
         {board&&!board.picks.length&&<None>挑选第一件作品</None>}</div>
       <div className="pm-panel"><h3>寻找作品</h3>
         <DeskSearch search={search} label="标题、作者或资源编号"/>
         {results?.map(w=><section key={w.id}><div><ViewLink href={w.path}>{w.title}</ViewLink><p>{w.author||w.source}</p></div>
-          <button className="pm-link" onClick={()=>show({type:'pick',entry:{work:w.id,title:w.title,online:true,note:''}})}>加入精选</button></section>)}
+          {canEdit&&<button className="pm-link" onClick={()=>show({type:'pick',entry:{work:w.id,title:w.title,online:true,note:''}})}>加入精选</button>}</section>)}
         {!data?wait:!results?.length&&<None>试试其他关键词</None>}</div>
     </div>}
-    {modal&&key&&<Dialog title={key==='channel'&&!c?'添加来源':actions[key]} onClose={hide}>
+    {canEdit&&modal&&key&&<Dialog title={key==='channel'&&!c?'添加来源':actions[key]} onClose={hide}>
       <form className="sp-form" onSubmit={e=>{
+        if(!editable.current){e?.preventDefault();return}
         const v=fields(e)
         const payload=key==='channel'?{id:c?.id,name:v.name,url:v.url,active:v.active==='on',auto:v.auto==='on'}:
           item?{...v,id:item.id,cover,rights:v.rights==='on'}:pick?{id:pick.work,note:v.note}:v
-        void submit({...payload,action:key},key==='submit'?'已送审，可在投稿审核中查看。':'已保存',()=>show())
+        void commit({...payload,action:key},key==='submit'?'已送审，可在投稿审核中查看。':'已保存',()=>show())
       }}>
         {key==='channel'?<>
           <label>来源名称<input name="name" required maxLength={40} placeholder="如设计系统名称" defaultValue={c?.name}/></label>
@@ -216,7 +242,7 @@ function ToggleFields({source}:{source?:Channel}){
 
 type GovTab='comments'|'collections'|'challenges'
 type GovAsk={title:string;detail:string;action:string;payload:Record<string,unknown>;decision:string;confirm:string;reason?:boolean}
-type GovProps={data:Board;busy:boolean;issue:React.ReactNode;
+type GovProps={data:Board;busy:boolean;canEdit:boolean;issue:React.ReactNode;
   submit:(body:object,label:string,done?:()=>void)=>Promise<void>}
 const commentStates={visible:'公开',hidden:'已隐藏',deleted:'已删除'}
 const collectionStates={pending:'待审核',published:'已公开',rejected:'需修改',hidden:'已隐藏'}
@@ -224,7 +250,9 @@ const challengeStates={draft:'草稿',open:'征集中',review:'评审中',closed
 const entryStates={pending:'待审核',approved:'已通过',rejected:'需修改',withdrawn:'已撤回'}
 const reportNames:Record<string,string>={spam:'垃圾信息',abuse:'攻击或骚扰',privacy:'隐私泄露',copyright:'版权问题',other:'其他',broken:'无法打开或预览',unsafe:'不安全内容'}
 
-function GovernanceDesk({data,busy,issue,submit}:GovProps){
+function GovernanceDesk({data,busy,canEdit,issue,submit}:GovProps){
+  const editable=useRef(canEdit)
+  editable.current=canEdit
   const [tab,setTab]=useState<GovTab>('comments')
   const [ask,setAsk]=useState<GovAsk|null>(null)
   const [editing,setEditing]=useState<ChallengeRow|'new'|null>(null)
@@ -232,8 +260,17 @@ function GovernanceDesk({data,busy,issue,submit}:GovProps){
   const openChallenges=data.challenges.filter(item=>item.state==='open').length
   const pendingEntries=data.entries.filter(item=>item.state==='pending').length
   const reportCount=data.moderation.commentReports+data.moderation.workReports
-  const direct=(body:object,label:string)=>void submit(body,label)
-  const open=(next:GovAsk)=>{setAsk(next)}
+  const direct=(body:object,label:string)=>{
+    if(!editable.current)return
+    void submit(body,label)
+  }
+  const open=(next:GovAsk)=>{if(editable.current)setAsk(next)}
+  const openChallenge=(next:ChallengeRow|'new')=>{if(editable.current)setEditing(next)}
+  useEffect(()=>{
+    if(canEdit)return
+    if(ask)setAsk(null)
+    if(editing)setEditing(null)
+  },[canEdit,ask,editing])
   return <section className="gov" aria-labelledby="gov-title">
     <div className="gov-heading"><div><Pill tone={reportCount+pendingCollections+pendingEntries?'warn':'ok'}>社区治理</Pill>
       <h3 id="gov-title">互动、合集与挑战</h3><p>处理真实举报、审核主题合集和挑战投稿。公开页只显示当前已上架且通过审核的内容。</p></div>
@@ -257,10 +294,10 @@ function GovernanceDesk({data,busy,issue,submit}:GovProps){
           <blockquote><bdi>{row.body}</bdi></blockquote>
           <p><b>{row.author.nickname}</b> 在 <a href={'/community?item='+row.work} target="_blank" rel="noopener noreferrer nofollow">{row.workTitle}</a> 下的评论</p>
           <p>举报人 <b>{row.reporterProfile.nickname}</b>{row.note?' · '+row.note:''}</p>
-          <div className="pm-actions">
+          {canEdit&&<div className="pm-actions">
             <button disabled={busy} onClick={()=>open({title:'隐藏这条评论',detail:row.body,action:'commentReportReview',payload:{id:row.id},decision:'hide',confirm:'核实并隐藏',reason:true})}>核实并隐藏</button>
             <button className="pm-link" disabled={busy} onClick={()=>open({title:'驳回评论举报',detail:'驳回后不会改动评论状态，举报记录会关闭。',action:'commentReportReview',payload:{id:row.id},decision:'dismiss',confirm:'驳回举报',reason:true})}>驳回举报</button>
-          </div>
+          </div>}
         </article>)}
       </div>
       <div className="pm-panel gov-panel">
@@ -269,10 +306,10 @@ function GovernanceDesk({data,busy,issue,submit}:GovProps){
           <div className="gov-report-meta"><Pill tone="warn">{reportNames[row.reason]||row.reason}</Pill><time>{dateTime(row.sent)}</time></div>
           <p><a href={'/community?item='+row.work} target="_blank" rel="noopener noreferrer nofollow"><b>{row.title}</b></a></p>
           <p>举报人 <b>{row.reporterProfile.nickname}</b>{row.note?' · '+row.note:''}</p>
-          <div className="pm-actions">
+          {canEdit&&<div className="pm-actions">
             <button disabled={busy} onClick={()=>open({title:'核实并下架作品',detail:row.title,action:'workReportReview',payload:{ticket:row.ticket},decision:'hide',confirm:'核实并下架',reason:true})}>核实下架</button>
             <button className="pm-link" disabled={busy} onClick={()=>direct({action:'workReportReview',ticket:row.ticket,decision:'dismiss'},'举报已关闭')}>关闭举报</button>
-          </div>
+          </div>}
         </article>)}
       </div>
       <div className="pm-panel gov-panel">
@@ -283,9 +320,9 @@ function GovernanceDesk({data,busy,issue,submit}:GovProps){
           {row.reason&&<small>处理说明 · {row.reason}</small>}
           <div className="gov-comment-foot"><time>{dateTime(row.created)}</time><div className="pm-actions">
             {row.reports>0&&<span className="gov-flag">{row.reports} 条举报</span>}
-            {row.state==='visible'&&<button disabled={busy} onClick={()=>open({title:'隐藏评论',detail:row.body,action:'commentModerate',payload:{id:row.id},decision:'hide',confirm:'隐藏评论',reason:true})}>隐藏</button>}
-            {row.state==='hidden'&&<button className="pm-link" disabled={busy} onClick={()=>direct({action:'commentModerate',id:row.id,decision:'restore'},'评论已恢复')}>恢复</button>}
-            {row.state!=='deleted'&&<button className="pm-link" disabled={busy} onClick={()=>open({title:'删除评论',detail:'删除后正文会被清空，已有回复仍会保留上下文。',action:'commentModerate',payload:{id:row.id},decision:'delete',confirm:'删除评论',reason:true})}>删除</button>}
+            {canEdit&&row.state==='visible'&&<button disabled={busy} onClick={()=>open({title:'隐藏评论',detail:row.body,action:'commentModerate',payload:{id:row.id},decision:'hide',confirm:'隐藏评论',reason:true})}>隐藏</button>}
+            {canEdit&&row.state==='hidden'&&<button className="pm-link" disabled={busy} onClick={()=>direct({action:'commentModerate',id:row.id,decision:'restore'},'评论已恢复')}>恢复</button>}
+            {canEdit&&row.state!=='deleted'&&<button className="pm-link" disabled={busy} onClick={()=>open({title:'删除评论',detail:'删除后正文会被清空，已有回复仍会保留上下文。',action:'commentModerate',payload:{id:row.id},decision:'delete',confirm:'删除评论',reason:true})}>删除</button>}
           </div></div>
         </article>)}
       </div>
@@ -296,31 +333,31 @@ function GovernanceDesk({data,busy,issue,submit}:GovProps){
         <div className="gov-entry-main"><div><Pill tone={row.kind==='topic'?'open':'quiet'}>{row.kind==='topic'?'主题合集':'个人作品集'}</Pill><h4>{row.title}</h4>
           <p>{row.description||'未填写合集描述'}</p><small>{row.ownerProfile.nickname} · {row.items} 件作品 · 更新于 {dateTime(row.updated)}</small></div>
           <Pill tone={row.state==='pending'?'warn':row.state==='published'&&row.visibility==='public'?'ok':'quiet'}>{collectionStates[row.state]}{row.state==='published'&&row.visibility==='hidden'?' · 隐藏':''}</Pill></div>
-        <div className="pm-actions">
+        {canEdit&&<div className="pm-actions">
           {row.state==='pending'&&<><button disabled={busy} onClick={()=>direct({action:'collectionReview',id:row.id,decision:'approve'},'主题合集已通过')}>通过并公开</button>
             <button className="pm-link" disabled={busy} onClick={()=>open({title:'退回主题合集',detail:row.title,action:'collectionReview',payload:{id:row.id},decision:'reject',confirm:'退回修改',reason:true})}>退回修改</button></>}
           {row.state!=='pending'&&row.visibility==='public'&&row.state==='published'&&<button className="pm-link" disabled={busy} onClick={()=>open({title:'隐藏公开合集',detail:row.title,action:'collectionReview',payload:{id:row.id},decision:'hide',confirm:'隐藏合集',reason:true})}>隐藏</button>}
           {row.state!=='pending'&&(row.visibility==='hidden'||row.state!=='published')&&<button disabled={busy} onClick={()=>direct({action:'collectionReview',id:row.id,decision:'restore'},'合集已恢复公开')}>恢复公开</button>}
-        </div>
+        </div>}
       </article>)}
     </div>}
     {tab==='challenges'&&<div role="region" aria-label="设计挑战" className="gov-content">
       <div className="pm-panel gov-panel">
         <div className="gov-panel-head"><div><h3>征集与每周挑战</h3><p>设定主题和截止时间，投稿仅能在开放期提交，截止后进入评审与公布。</p></div>
-          <GlassButton className="uc-primary gov-create" material="tinted" tempo="quick" size="sm" disabled={busy}
-            icon={<Icon name="new" size={15}/>} iconPosition="start" onClick={()=>setEditing('new')}>新建挑战</GlassButton></div>
+          {canEdit?<GlassButton className="uc-primary gov-create" material="tinted" tempo="quick" size="sm" disabled={busy}
+            icon={<Icon name="new" size={15}/>} iconPosition="start" onClick={()=>openChallenge('new')}>新建挑战</GlassButton>:<span className="pm-readonly-tag">只读</span>}</div>
         {!data.challenges.length?<None>还没有设计挑战</None>:data.challenges.map(row=><article className="gov-entry" key={row.id}>
           <div className="gov-entry-main"><div><div className="gov-inline"><Pill tone={row.state==='open'?'ok':row.state==='review'?'open':'quiet'}>{challengeStates[row.state]}</Pill>{!!row.featured&&<Pill tone="warn">首页推荐</Pill>}</div>
             <h4>{row.title}</h4><p>{row.brief||'未填写征集说明'}</p>
             <small>{row.entries} 件投稿 · {row.pending} 件待审 · {dateTime(row.starts)} 至 {dateTime(row.ends)}</small></div></div>
-          <div className="pm-actions">
-            <button className="pm-link" disabled={busy} onClick={()=>setEditing(row)}>编辑</button>
+          {canEdit&&<div className="pm-actions">
+            <button className="pm-link" disabled={busy} onClick={()=>openChallenge(row)}>编辑</button>
             {row.state==='draft'&&<button disabled={busy} onClick={()=>direct({action:'challengeState',id:row.id,state:'open'},'挑战已开放投稿')}>开放征集</button>}
             {row.state==='open'&&<button disabled={busy} onClick={()=>direct({action:'challengeState',id:row.id,state:'review'},'已结束投稿，进入评审')}>结束投稿</button>}
             {row.state==='review'&&<><button disabled={busy} onClick={()=>direct({action:'challengeState',id:row.id,state:'closed'},'挑战结果已公布')}>截止并公布</button>
               {row.ends>Date.now()&&<button className="pm-link" disabled={busy} onClick={()=>direct({action:'challengeState',id:row.id,state:'open'},'挑战重新开放')}>重新开放</button>}</>}
             {row.state==='closed'&&<button className="pm-link" disabled={busy} onClick={()=>direct({action:'challengeState',id:row.id,state:'review'},'已重新进入评审')}>重新评审</button>}
-          </div>
+          </div>}
         </article>)}
       </div>
       <div className="pm-panel gov-panel">
@@ -328,16 +365,16 @@ function GovernanceDesk({data,busy,issue,submit}:GovProps){
         {!data.entries.length?<None>还没有挑战投稿</None>:data.entries.map(row=><article className="gov-entry gov-submission" key={row.id}>
           <div className="gov-entry-main"><div><div className="gov-inline"><Pill tone={row.state==='approved'?'ok':row.state==='pending'?'warn':'quiet'}>{entryStates[row.state]}</Pill>{!!row.featured&&<Pill tone="open">编辑精选</Pill>}</div>
             <h4>{row.workTitle}</h4><p>{row.challengeTitle} · {row.author.nickname}</p>{row.note&&<small>{row.note}</small>}</div></div>
-          <div className="pm-actions">
+          {canEdit&&<div className="pm-actions">
             {row.state==='pending'&&<><button disabled={busy} onClick={()=>direct({action:'entryReview',id:row.id,decision:'approve'},'投稿已通过')}>通过</button>
               <button className="pm-link" disabled={busy} onClick={()=>open({title:'退回挑战投稿',detail:row.workTitle,action:'entryReview',payload:{id:row.id},decision:'reject',confirm:'退回修改',reason:true})}>退回</button></>}
             {row.state==='approved'&&<button className="pm-link" disabled={busy} onClick={()=>direct({action:'entryReview',id:row.id,decision:row.featured?'unfeature':'feature'},row.featured?'已移出精选':'已加入挑战精选')}>{row.featured?'移出精选':'设为精选'}</button>}
-          </div>
+          </div>}
         </article>)}
       </div>
     </div>}
-    {ask&&<Dialog title={ask.title} onClose={()=>{if(!busy)setAsk(null)}}>
-      <form className="sp-form gov-modal" onSubmit={event=>{event.preventDefault();const values=fields(event)
+    {canEdit&&ask&&<Dialog title={ask.title} onClose={()=>{if(!busy)setAsk(null)}}>
+      <form className="sp-form gov-modal" onSubmit={event=>{event.preventDefault();if(!editable.current)return;const values=fields(event)
         void submit({...ask.payload,action:ask.action,decision:ask.decision,reason:values.reason||''},ask.confirm,()=>setAsk(null))
       }}>
         {ask.detail&&<blockquote className="gov-modal-quote"><bdi>{ask.detail}</bdi></blockquote>}
@@ -345,9 +382,9 @@ function GovernanceDesk({data,busy,issue,submit}:GovProps){
         {issue}<FormActions busy={busy} cancel={()=>setAsk(null)} confirm={ask.confirm}/>
       </form>
     </Dialog>}
-    {editing&&<Dialog wide title={editing==='new'?'新建设计挑战':'编辑设计挑战'} onClose={()=>{if(!busy)setEditing(null)}}>
+    {canEdit&&editing&&<Dialog wide title={editing==='new'?'新建设计挑战':'编辑设计挑战'} onClose={()=>{if(!busy)setEditing(null)}}>
       <ChallengeForm initial={editing==='new'?undefined:editing} issue={issue} busy={busy} done={()=>setEditing(null)}
-        save={body=>submit(body,editing==='new'?'挑战草稿已保存':'挑战设置已保存',()=>setEditing(null))}/>
+        save={body=>editable.current?submit(body,editing==='new'?'挑战草稿已保存':'挑战设置已保存',()=>setEditing(null)):Promise.resolve()}/>
     </Dialog>}
   </section>
 }
