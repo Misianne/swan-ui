@@ -11,6 +11,15 @@
   background:var(--background)
 }
 .ws-shell button{cursor:pointer}
+.ws-shell:has(>.ws-identity[open])>:not(.ws-identity),
+body:has(.ws-shell>.ws-identity[open]) :is(dialog[open],[role=dialog],[role=menu]):not(.ws-identity){visibility:hidden}
+.ws-identity[open]{
+  position:fixed;inset:0;margin:0;padding:24px;border:0;max-width:none;max-height:none;
+  width:100%;height:100%;display:grid;place-items:center;text-align:center;
+  background:var(--background);color:var(--foreground);pointer-events:auto
+}
+.ws-identity::backdrop{background:var(--background)}
+.ws-identity button{margin-top:14px}
 .ws-shell button:disabled{opacity:.55;cursor:default}
 .ws-top{border-bottom:1px solid var(--rail)}
 .ws-top>div{width:var(--ws-page);min-height:64px;margin:auto;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:18px}

@@ -43,6 +43,13 @@ const verificationFailed:Record<Locale,string>={
   ko:'계정을 확인할 수 없어 변경 사항이 저장되지 않았습니다. 다시 시도해 로그인 상태를 확인해 주세요.',
   tr:'Hesabınız doğrulanamadı. Değişiklikler kaydedilmedi. Oturum durumunu kontrol etmek için tekrar deneyin.',
 }
+const identityCheck:Record<Locale,[string,string]>={
+  zh:['正在确认当前账号…','暂时无法确认当前账号，请重试。'],
+  en:['Checking your account…','We couldn’t verify your account. Please try again.'],
+  ja:['アカウントを確認しています…','アカウントを確認できませんでした。もう一度お試しください。'],
+  ko:['계정을 확인하는 중입니다…','계정을 확인할 수 없습니다. 다시 시도해 주세요.'],
+  tr:['Hesabınız doğrulanıyor…','Hesabınız doğrulanamadı. Lütfen tekrar deneyin.'],
+}
 type DeskState=Desk|null|'expired'|{checking:Desk}
 const guest=(current?:DeskState)=>current==='expired'||(current&&'checking' in current)?'expired':null
 const ownsDesk=(current:DeskState|undefined,id?:string):current is Desk=>
@@ -92,10 +99,24 @@ export function Workspace() {
   const version=useRef(0)
   const reading=useRef<AbortController|null>(null)
   const writing=useRef<AbortController|null>(null)
+  const shield=useRef<HTMLDialogElement>(null)
+  const verifying=useRef(false)
+  const [covered,cover]=useState(false)
+  const identity=libraryDesk?.user.id
   const t=words(locale)
   const home=localizedPath('/',locale)
   const link=(path:string)=>localizedPath(path,locale)
 
+  // Close only after React has committed the verified account, even if a
+  // fast response batched both changes to "covered" into a single render.
+  useLayoutEffect(()=>{
+    const dialog=shield.current
+    if(!covered&&!verifying.current&&dialog?.open)dialog.close()
+  },[covered,result])
+  const verified=useCallback(()=>{
+    verifying.current=false
+    cover(false)
+  },[])
   const refresh=useCallback(async()=>{
     if (writing.current) return
     const n=++version.current
@@ -108,16 +129,29 @@ export function Workspace() {
         if(response.user===null)setDesk(guest)
         else if(typeof response.user?.id==='string'&&response.user.id){setDesk(response);gate(false)}
         else throw new Error('Missing workspace identity')
+        verified()
         say('')
       }
     } catch(err) {
       if (n!==version.current) return
-      if (err instanceof ApiIssue && err.status===401) { setDesk(guest);say('') }
+      if (err instanceof ApiIssue && err.status===401) { setDesk(guest);verified();say('') }
       else say(words(locale).failed)
     } finally {
       if (reading.current===request) reading.current=null
     }
-  },[locale])
+  },[locale,verified])
+  const recheck=useCallback(()=>{
+    if(identity){
+      verifying.current=true
+      // Cover before starting the read. The native top layer blocks portals
+      // and dialogs without remounting editors or losing the active field.
+      const dialog=shield.current
+      if(dialog&&!dialog.open)dialog.showModal()
+      cover(true)
+      say('')
+    }
+    void refresh()
+  },[identity,refresh])
   useEffect(()=>{
     const selected=localeFromParam(new URLSearchParams(location.search).get('lang')||'')
     if(selected){
@@ -149,25 +183,56 @@ export function Workspace() {
     document.documentElement.lang=locale
     document.title=workspaceName[locale]+' · '+brand(locale)
     void refresh()
-    const resume=(event:PageTransitionEvent)=>{ if(event.persisted)void refresh() }
-    window.addEventListener('focus',refresh)
     window.addEventListener('hashchange',refresh)
-    window.addEventListener('pageshow',resume)
-    return ()=>{version.current++;reading.current?.abort();window.removeEventListener('hashchange',refresh);window.removeEventListener('focus',refresh);window.removeEventListener('pageshow',resume)}
+    return ()=>{version.current++;reading.current?.abort();window.removeEventListener('hashchange',refresh)}
   },[locale,refresh,generation])
+  useEffect(()=>{
+    // A tab can emit pageshow, visibilitychange and focus for one return.
+    // Moving into the editor preview keeps focus inside this document tree.
+    let away=!document.hasFocus()||document.visibilityState==='hidden'
+    function leave(){
+      away=document.visibilityState==='hidden'||!document.hasFocus()||document.activeElement?.tagName!=='IFRAME'
+    }
+    function activate(){
+      if(!away||document.visibilityState==='hidden')return
+      away=false
+      recheck()
+    }
+    function visibility(){
+      if(document.visibilityState==='hidden')away=true
+      else activate()
+    }
+    function restore(event:PageTransitionEvent){
+      if(!event.persisted)return
+      if(!verifying.current)away=true
+      activate()
+    }
+    window.addEventListener('blur',leave)
+    window.addEventListener('focus',activate)
+    window.addEventListener('pageshow',restore)
+    document.addEventListener('visibilitychange',visibility)
+    return ()=>{
+      window.removeEventListener('blur',leave)
+      window.removeEventListener('focus',activate)
+      window.removeEventListener('pageshow',restore)
+      document.removeEventListener('visibilitychange',visibility)
+    }
+  },[recheck])
   useEffect(()=>{
     if(!desk)return
     const ctrl=new AbortController()
     const tick=async()=>{
-      if(document.visibilityState!=='visible'||writing.current)return
+      if(document.visibilityState!=='visible'||writing.current||verifying.current)return
       try{
         const version=await api<{id:string;unread:number}|{user:null}>('/api/desk?summary=1&optional=1',undefined,undefined,ctrl.signal)
-        if(!ctrl.signal.aborted&&(!('id' in version)||version.id!==desk.user.id||version.unread!==desk.access.unread))void refresh()
+        if(ctrl.signal.aborted||verifying.current)return
+        if(!('id' in version)||version.id!==desk.user.id)recheck()
+        else if(version.unread!==desk.access.unread)void refresh()
       }catch{/* The next foreground check retries a dropped connection. */}
     }
     const timer=window.setInterval(tick,30000)
     return ()=>{ctrl.abort();window.clearInterval(timer)}
-  },[desk,refresh])
+  },[desk,recheck,refresh])
   const account=desk?.user.id
   const rejected=useEffectEvent((status:401|409)=>{
     // A 409 can also mean a board revision conflict. Only a verified change
@@ -178,12 +243,13 @@ export function Workspace() {
     // A board request may outlive navigation to Saved and overlap a desk patch.
     if(writing.current){writing.current.abort();writing.current=null;wait(false)}
     setPreferences(false)
+    verified()
     say('')
     setDesk(current=>ownsDesk(current,account)?'expired':current)
   })
   useLayoutEffect(()=>{if(account)return watchWorkspaceWrites(account,rejected)},[account])
   const patch=useCallback(async(body:Record<string,unknown>)=>{
-    if (!account||writing.current) return false
+    if (!account||writing.current||verifying.current) return false
     const request=new AbortController()
     writing.current=request
     let conflict=false
@@ -198,7 +264,7 @@ export function Workspace() {
       return true
     } catch (err) {
       if(request.signal.aborted)return false
-      if (err instanceof ApiIssue && err.status===401) setDesk('expired')
+      if (err instanceof ApiIssue && err.status===401) {setDesk('expired');verified()}
       conflict=err instanceof ApiIssue&&err.status===409
       throw err
     } finally {
@@ -211,16 +277,17 @@ export function Workspace() {
           setPreferences(false)
           say('')
           setDesk(current=>ownsDesk(current,account)?{checking:current}:current)
-          void refresh()
         }
+        // Activation during a patch must wait for that write, then read once.
+        if(conflict||verifying.current)void refresh()
       }
     }
-  },[account,refresh])
+  },[account,refresh,verified])
   useEffect(()=>{
     if(desk!==undefined)clearOtherDrafts(desk?.user.id??null)
   },[desk?.user.id,desk===undefined])
   async function session(action:'logout'|'demo'){
-    if (pending) return
+    if (pending||verifying.current) return
     ++version.current
     reading.current?.abort()
     wait(true)
@@ -264,7 +331,16 @@ export function Workspace() {
   const bw=boardWords(locale)
   const ui=UI[locale]
   const preferenceTitle=ui.lang.label+' · '+ui.typography.label
-  return <div className="ws-shell" lang={locale}>
+  return <div className="ws-shell" lang={locale} onSubmitCapture={event=>{
+    if(verifying.current){event.preventDefault();event.stopPropagation()}
+  }}>
+    <dialog className="ws-identity" ref={shield} aria-label={identityCheck[locale][0]}
+      onCancel={event=>event.preventDefault()} onKeyDown={event=>event.stopPropagation()}>
+      {covered&&error?<div>
+        <p role="alert">{identityCheck[locale][1]}</p>
+        <GlassButton size="sm" onClick={()=>{say('');void refresh()}}>{t.retry}</GlassButton>
+      </div>:<p role="status">{identityCheck[locale][0]}</p>}
+    </dialog>
     <header className="ws-top"><div>
       <a className="ws-brand" href={home} aria-label={brand(locale)}><img src="/swan.svg" width="29" height="29" alt=""/><span>{brand(locale)}</span></a>
       <nav>
@@ -277,7 +353,7 @@ export function Workspace() {
       </nav>
       <div className="ws-top-right">
         {desk&&!make&&!boardToken&&<GlassButton size="sm" material="tinted" className="uc-primary ws-publish" icon={<Icon name="new"/>} onClick={()=>change('new')}>{t.newWork}</GlassButton>}
-        <GlassDropdownMenu tempo="quick" onPayloadChange={value=>setTopMenu(value==='type'?'type':value==='user'?'user':'language')}>
+        <GlassDropdownMenu key={identity} tempo="quick" onPayloadChange={value=>setTopMenu(value==='type'?'type':value==='user'?'user':'language')}>
           <GlassButtonGroup aria-label={desk ? c.hub : preferenceTitle} size="md" tempo="quick" className="ws-account bg-surface text-foreground">
             {desk&&<GlassButtonGroupItem asChild>
               <a className="sp-bell ws-glass-icon" aria-label={desk.access.unread>0?c.inbox+' · '+desk.access.unread:c.inbox} data-swan-hint={c.inbox} href="#inbox">
@@ -331,7 +407,7 @@ export function Workspace() {
         <TypographyPanel locale={locale}/>
       </SheetContent>
     </Sheet>
-    {error&&<div className="ws-notice" role="alert">{checking?verificationFailed[locale]:error} <GlassButton size="sm" onClick={()=>{say('');void refresh()}}>{t.retry}</GlassButton></div>}
+    {!covered&&error&&<div className="ws-notice" role="alert">{checking?verificationFailed[locale]:error} <GlassButton size="sm" onClick={()=>{say('');void refresh()}}>{t.retry}</GlassButton></div>}
     {boardToken?<main className="ws-main ws-board-public-page"><PublicProjectBoard token={boardToken} locale={locale} account={desk?.user.id}/></main>:libraryDesk===undefined? <main className="ws-wait" aria-busy="true">{!error&&t.loading}</main>:!libraryDesk?
       <main className="ws-gate"><section>
         <div className="ws-gate-icon"><img src="/swan.svg" width="46" height="46" alt=""/></div>
