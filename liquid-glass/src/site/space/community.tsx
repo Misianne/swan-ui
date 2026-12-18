@@ -88,7 +88,7 @@ function CommunityTabs({locale,section,pick}:{locale:Locale;section:CommunitySec
   },[section,locale])
   // Some destinations open a new route. Let arrows move focus without navigating.
   return <nav ref={nav} className="uc-main-switch sn-toolbar-rail" aria-label={communityName[locale]}>
-    <GlassButtonGroup size="md" tempo="quick" className="bg-surface text-foreground" aria-label={communityName[locale]}>
+    <GlassButtonGroup size="sm" tempo="quick" className="bg-surface text-foreground" aria-label={communityName[locale]}>
       {entries.map(([key,icon,text])=><GlassButtonGroupItem key={key} aria-current={section===key?'page':undefined}
         onClick={()=>pick(key)}><Icon name={icon}/>{text}</GlassButtonGroupItem>)}
     </GlassButtonGroup>

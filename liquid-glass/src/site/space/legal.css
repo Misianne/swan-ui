@@ -12,8 +12,14 @@
 .sp-legal nav a[aria-current]{background:color-mix(in srgb,var(--foreground) 6%,transparent);color:var(--foreground);font-weight:610}
 .sp-legal article{min-width:0;overflow-wrap:anywhere}
 .sp-legal article>a,.sp-legal footer>a:not([data-glass-host]){display:inline-block;color:var(--kind-improved);font-size:var(--text-body-sm)}
-.sp-legal-actions{max-width:100%;border:1px solid var(--border)}
-.sp-legal-actions a{height:auto;min-height:32px;min-width:0;flex-shrink:1;white-space:normal;text-wrap:balance;text-align:center;line-height:1.35;padding:5px 10px;font-size:var(--text-ui)}
+.sp-legal-actions{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;max-width:100%;margin-inline-start:auto}
+.sp-legal-actions a,.sp-legal-toggle{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-height:28px;font-size:.8125rem;line-height:1.45;font-weight:500}
+.sp-legal-actions a{color:var(--foreground)}
+.sp-legal-actions a span{color:var(--muted-foreground)}
+.sp-legal-toggle{padding:4px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--foreground);cursor:pointer;text-align:start}
+.sp-legal-toggle:hover{background:var(--muted)}
+.sp-legal :is(.sp-legal-toggle,.sp-legal-actions a):focus-visible{outline:2px solid var(--ring);outline-offset:3px}
+@media(any-pointer:coarse){.sp-legal-toggle,.sp-legal-actions a{min-height:44px}}
 .sp-legal article a:hover{text-decoration:underline;text-underline-offset:4px}
 .sp-legal article>:is(a,button),.sp-legal article>[role=status]{margin-top:16px}
 .sp-legal small,.sp-legal footer>span{color:var(--muted-foreground);font-size:var(--text-ui);line-height:1.55}
@@ -26,6 +32,7 @@
 .sp-legal footer b{font-size:var(--text-body-sm);font-weight:590}
 @media(max-width:740px){
   .sp-legal{display:block;padding:24px 18px 48px}
+  .sp-legal-actions{flex-basis:100%;margin-inline-start:0}
   .sp-legal nav{position:static;flex-direction:row;flex-wrap:wrap;margin-bottom:24px}
   .sp-legal nav a{font-size:var(--text-ui);padding:8px 11px}
   .sp-legal h2{font-size:18px;margin-top:26px}

@@ -228,7 +228,7 @@ export function Review(props:Props) {
   },[data,failed,focusPlan,page,status,focusPrefix,clearFocusPlan])
   return <section className="or-board">
     <div className="or-tabs">
-      <GlassTabs aria-label="审核状态" size="md" value={status}
+      <GlassTabs aria-label="审核状态" size="sm" value={status}
         options={(Object.keys(labels) as Queue[]).map(value=>({value,label:<>{labels[value]}<small>{data?.counts[value]??'–'}</small></>}))}
         onValueChange={key=>{clearFocusPlan();tab(key);go(1);location.hash='review/'+key}}/>
     </div>

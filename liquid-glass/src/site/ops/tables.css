@@ -249,6 +249,18 @@
 .ops-turn .ops-toolbar button { width:2rem; height:2rem; padding:0; }
 .ops-turn .ops-toolbar svg { width:1rem; height:1rem; }
 .ops-grid-foot .swan-choice,.ops-turn .swan-choice { gap:.35rem; padding-inline:.7rem .45rem; font-size:var(--text-ui); min-height:2.25rem; }
+@media (min-width:48rem) and (hover:hover) and (pointer:fine) {
+  .ops-grid-tools, .ops-grid-foot { padding-block:.75rem; }
+  .ops-grid .ops-grid-filter { height:2rem; padding-inline:.625rem; }
+  .ops-grid .ops-grid-density { width:2rem; height:2rem; }
+  .ops-grid-foot .swan-choice { min-height:2rem; padding-block:.25rem; }
+  .ops-grid-foot .ops-toolbar button { width:1.75rem; height:1.75rem; }
+}
+@media (pointer:coarse) {
+  .ops-grid-tools :is(.ops-grid-filter,.ops-grid-reset),
+  .ops-grid-foot .swan-choice, .ops-grid-batch .ops-toolbar button { min-height:44px; }
+  .ops-grid .ops-grid-density, .ops-grid-foot .ops-toolbar button { min-width:44px; min-height:44px; }
+}
 .ops-grid .ops-grid-short { display: none; }
 .ops-grid-message {
   display: grid;
