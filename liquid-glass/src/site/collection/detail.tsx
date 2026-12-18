@@ -1,5 +1,5 @@
 import { Link, useHydrated, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowLeft02Icon, ArrowUpRight01Icon, ComputerIcon, SmartPhone01Icon } from '@hugeicons/core-free-icons'
 import { GlassButton, GlassTabs } from '@/components/liquid-glass'
@@ -79,6 +79,7 @@ function Playground({ entry, locale }: { entry: Exclude<Entry, {kind: 'scene'}>;
   }
   const [actual, setActual] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
+  const restoreWideFocus = useRef(false)
   useEffect(() => {
     const compact = window.matchMedia('(max-width: 570px)')
     const reset = () => {
@@ -97,6 +98,17 @@ function Playground({ entry, locale }: { entry: Exclude<Entry, {kind: 'scene'}>;
       target.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
     }
   }, [phone, mode, actual])
+  useLayoutEffect(() => {
+    if (phone || !restoreWideFocus.current) return
+    restoreWideFocus.current = false
+    if (!wide || mode !== 'preview' || typeof document === 'undefined') return
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    const control = stage.current?.querySelector<HTMLElement>('.sw-width [role="radio"][aria-checked="true"], .sw-width [aria-checked="true"], .sw-width [role="radio"]')
+    if (control && control.offsetWidth > 0 && control.offsetHeight > 0) {
+      control.focus({ preventScroll: true })
+    }
+  }, [phone, wide, mode])
   const t = labels(locale)
   const terms = UI[locale].code
   const demo = entry.kind === 'glass' ? DEMOS[entry.doc.hero!] : null
@@ -132,7 +144,7 @@ function Playground({ entry, locale }: { entry: Exclude<Entry, {kind: 'scene'}>;
         </div>
         {phone && <DevicePreview key={locale + entry.id} locale={locale} kind={entry.kind}
           demo={entry.kind === 'glass' ? entry.doc.hero! : entry.slug}
-          title={entry.title[locale] + ' · ' + t.phone} onExit={() => setPhone(false)} />}
+          title={entry.title[locale] + ' · ' + t.phone} onExit={restore => { restoreWideFocus.current = !!restore; setPhone(false) }} />}
       </div>
       {mode === 'code' && <div className="sw-code"><CodeBlock code={source} locale={locale} bare /></div>}
     </div>
