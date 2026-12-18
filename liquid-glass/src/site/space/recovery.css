@@ -78,6 +78,26 @@
 }
 .swan-recover-back:hover:not(:disabled){text-decoration:underline;text-underline-offset:.2em}
 .swan-recover-back:focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:.5rem}
+/* Ready glass buttons clear box-shadow once WebGL draws, which hides Tailwind's
+   focus-visible ring. Draw a rounded outline directly on recovery actions and the
+   recovery dialog close button without modifying the upstream glass layer. */
+.swan-sign-in .sp-recover :is(button[data-glass-host],.sp-group>button){border-radius:9999px}
+.swan-sign-in:has(.sp-recover) .swan-sign-in-heading button[data-glass-host]{border-radius:50%}
+.swan-sign-in .sp-recover :is(button[data-glass-host],.sp-group>button):focus-visible,
+.swan-sign-in:has(.sp-recover) .swan-sign-in-heading button[data-glass-host]:focus-visible{
+  outline:2px solid var(--ring);
+  outline-offset:2px;
+  --tw-ring-shadow:0 0 #0000;
+  --tw-ring-offset-shadow:0 0 #0000;
+}
+@media (forced-colors: active){
+  .swan-sign-in .sp-recover :is(button[data-glass-host],.sp-group>button):focus-visible,
+  .swan-sign-in:has(.sp-recover) .swan-sign-in-heading button[data-glass-host]:focus-visible,
+  .swan-sign-in .sp-recover .swan-recover-back:focus-visible{
+    outline:2px solid Highlight;
+    outline-offset:2px;
+  }
+}
 /* The reset-password flow is the longest form in the sign-in dialog: give it one step more
    room and type size than the login view while keeping the same shapes and materials. */
 .swan-sign-in:has(.sp-recover){max-width:28rem}
