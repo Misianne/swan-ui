@@ -485,7 +485,6 @@ export function Quality(props: Management) {
   const checkError = (reason: unknown, fallback: string,scope:string) => {
     const text = reason instanceof ApiIssue ? reason.message : fallback
     setIssue({message:text,scope})
-    if (reason instanceof ApiIssue && [401,403].includes(reason.status)) window.dispatchEvent(new Event('swan-role-check'))
     if (reason instanceof ApiIssue && reason.status===409) refresh()
   }
   const request = async (body: object, done: string) => {
