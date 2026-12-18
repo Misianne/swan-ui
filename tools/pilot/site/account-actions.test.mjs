@@ -56,6 +56,11 @@ function fixture(t) {
         if (route === '/api/me') {
           const row = viewer()
           result = { user: row ? { ...row, staff: platform.roles.isStaff(id) } : null }
+        } else if (route === '/api/login') {
+          assert(!id)
+          const row = db.prepare('SELECT * FROM accounts WHERE login=?').get(data.name.normalize('NFKC').trim().toLowerCase())
+          result = platform.life.temporary.exchange(row, data.password)
+          validate(result, '', 401)
         } else if (route === '/api/policy') result = platform.life.policy()
         else if (route === '/api/reset') {
           assert(!id)
@@ -71,7 +76,7 @@ function fixture(t) {
         status = error.status
       }
       assert.equal(status, expected, route + ' ' + (data?.action ?? 'read'))
-      if (data && status === 200) actions.add(route + ' ' + data.action)
+      if (data?.action && status === 200) actions.add(route + ' ' + data.action)
       return result
     }
     if (id && !['author', 'other', 'owner'].includes(id)) sessions.push(request)
