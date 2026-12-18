@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassTabs } from '@/components/liquid-glass'
 import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { SwanSelect } from '../controls/choice'
@@ -241,13 +241,45 @@ function ItemMeta({ item }: { item: QualityItem }) {
   </div>
 }
 
-const QueueRow=memo(function QueueRow({ item, active, checked, canManage, select, toggle }: {
-  item: QualityItem; active: boolean; checked: boolean; canManage: boolean
+const MAX_BATCH = 40
+const emptyItems: QualityItem[] = []
+
+function reconcileBatchSelection(
+  selected: ReadonlySet<string>,
+  items: readonly QualityItem[],
+  canManage: boolean,
+) {
+  const selectable: QualityItem[] = []
+  if (canManage) {
+    const seen = new Set<string>()
+    for (const item of items) {
+      if (seen.has(item.id)) continue
+      seen.add(item.id)
+      selectable.push(item)
+      if (selectable.length >= MAX_BATCH) break
+    }
+  }
+  const chosen = selected.size && selectable.length
+    ? selectable.filter(item => selected.has(item.id))
+    : []
+  const selectedIds = new Set(chosen.map(item => item.id))
+  const allChecked = selectable.length > 0 && chosen.length === selectable.length
+  return {
+    selectable,
+    selectedIds,
+    chosen,
+    allChecked,
+    indeterminate: chosen.length > 0 && !allChecked,
+  }
+}
+
+const QueueRow=memo(function QueueRow({ item, active, checked, canManage, disabled, select, toggle }: {
+  item: QualityItem; active: boolean; checked: boolean; canManage: boolean; disabled: boolean
   select: (id:string) => void; toggle: (id:string,checked:boolean) => void
 }) {
   return <article className="oq-row" data-active={active}>
-    {canManage&&<label className="oq-checkbox">
-      <input type="checkbox" checked={checked} onChange={event=>toggle(item.id,event.target.checked)} aria-label={'选择 '+item.title}/>
+    {canManage&&<label className="oq-checkbox" data-disabled={disabled||undefined}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={event=>toggle(item.id,event.target.checked)} aria-label={'选择 '+item.title}/>
       <span><Icon name="check" size={12}/></span>
     </label>}
     <button type="button" className="oq-row-main" onClick={()=>select(item.id)} aria-current={active?'true':undefined}>
@@ -270,6 +302,20 @@ const QueueRow=memo(function QueueRow({ item, active, checked, canManage, select
 })
 
 const actionLabels:Record<ActionMode,string> = {assign:'指派',note:'备注',defer:'暂缓',resolve:'解决'}
+const batchModeReason:Record<Exclude<BatchMode,'note'>,string> = {
+  assign:'仅未解决且信号活跃的事项可指派',
+  defer:'仅待处理或已指派的活跃事项可暂缓',
+  resolve:'已解决的事项不支持重复解决',
+  reopen:'仅已解决事项可重新打开',
+}
+
+function batchItemAllowed(item: QualityItem, mode: BatchMode): boolean {
+  if (mode === 'assign') return item.active && item.status !== 'resolved'
+  if (mode === 'defer') return item.active && (item.status === 'open' || item.status === 'assigned')
+  if (mode === 'resolve') return item.status === 'open' || item.status === 'assigned' || item.status === 'deferred'
+  if (mode === 'reopen') return item.status === 'resolved'
+  return true
+}
 
 const narrowScreen = '(max-width: 1020px)'
 
@@ -300,27 +346,48 @@ function DetailSheet({children,close}:{children:React.ReactNode;close:()=>void})
 }
 
 type Request = (body:object,done:string)=>Promise<void>
-function BatchActions({items,selected,canNote,assignees,busy,request,cancel}:{
-  items:QualityItem[];selected:Set<string>;canNote:boolean;assignees:Assignee[];busy:boolean;request:Request;cancel:()=>void
+function BatchActions({chosen,canNote,assignees,busy,request,cancel}:{
+  chosen:QualityItem[];canNote:boolean;assignees:Assignee[];busy:boolean;request:Request;cancel:()=>void
 }){
   const [batchMode,setBatchMode] = useState<BatchMode>('assign')
   const [actor,setActor] = useState('')
   const [message,setMessage] = useState('')
   const [until,setUntil] = useState('')
+  const count = chosen.length
+  const eligible = useMemo(
+    () => chosen.filter(item => batchItemAllowed(item, batchMode)),
+    [chosen, batchMode],
+  )
+  const eligibleCount = eligible.length
+  const skippedCount = count - eligibleCount
+  const missingNote = batchMode==='note' && canNote && !message.trim()
+  const scopeHint = skippedCount > 0 && batchMode !== 'note'
+    ? eligibleCount > 0
+      ? `已选 ${count} 项中有 ${skippedCount} 项不符合当前操作（${batchModeReason[batchMode]}），本次将仅应用到 ${eligibleCount} 项。`
+      : `所选 ${count} 项均不符合当前操作（${batchModeReason[batchMode]}），请改选条目或切换批量动作。`
+    : ''
   const submitBatch = async () => {
-    const chosen = items.filter(item=>selected.has(item.id))
-    if (!chosen.length) return
-    const body: Record<string, unknown> = {action:'batch',op:batchMode,items:chosen.map(item=>({id:item.id,version:item.version}))}
+    if (!eligibleCount || eligibleCount>MAX_BATCH) return
+    if (batchMode==='note' && (!canNote || !message.trim())) return
+    const body: Record<string, unknown> = {action:'batch',op:batchMode,items:eligible.map(item=>({id:item.id,version:item.version}))}
     if (batchMode==='assign') body.assignee=actor||null
     if (batchMode==='note') body.message=message
     if (batchMode==='defer') body.until=until?new Date(until+'T23:59:59').getTime():null
-    if (batchMode==='resolve') body.resolution=message||'人工确认已处理'
-    await request(body,`已批量处理 ${chosen.length} 项质量事项`)
+    if (batchMode==='resolve') body.resolution=message.trim()||'人工确认已处理'
+    await request(body,`已批量处理 ${eligibleCount} 项质量事项`)
   }
-  const disabledBatch = busy || selected.size===0 || selected.size>40 ||
-    (batchMode==='note'&&!canNote) || (batchMode==='note'&&!message.trim())
+  const disabledBatch = busy || eligibleCount===0 || eligibleCount>MAX_BATCH ||
+    (batchMode==='note'&&!canNote) || missingNote
+  const scopeHintId = scopeHint ? 'oq-batch-scope-hint' : undefined
+  const noteHintId = missingNote ? 'oq-batch-note-hint' : undefined
+  const describedBy = [scopeHintId, noteHintId].filter(Boolean).join(' ') || undefined
   return <section className="oq-batch" aria-label="批量处置">
-    <div className="oq-batch-count"><strong>已选择 {selected.size} 项</strong><small>最多 40 项，如有冲突将取消整批变更。</small></div>
+    <div className="oq-batch-count">
+      <strong>已选择 {count} 项{skippedCount>0?`（可应用 ${eligibleCount} 项）`:''}</strong>
+      <small>最多 {MAX_BATCH} 项，如有冲突将取消整批变更。</small>
+      {scopeHint&&<small id="oq-batch-scope-hint" className="oq-batch-hint">{scopeHint}</small>}
+      {missingNote&&<small id="oq-batch-note-hint" className="oq-batch-hint">请先填写批量备注内容，再应用到已选事项。</small>}
+    </div>
     <div className="oq-batch-fields">
       <SwanSelect aria-label="批量动作" value={batchMode} onValueChange={value=>{setBatchMode(value as BatchMode);setMessage('');setActor('');setUntil('')}}>
         <option value="assign">指派负责人</option><option value="resolve">解决</option><option value="defer">暂缓</option>
@@ -332,7 +399,7 @@ function BatchActions({items,selected,canNote,assignees,busy,request,cancel}:{
       {(batchMode==='note'||batchMode==='resolve')&&<GlassInput size="sm" maxLength={600} value={message} onValueChange={setMessage}
         aria-label={batchMode==='note'?'批量备注':'批量处理结论'} placeholder={batchMode==='note'?'批量备注内容':'处理结论'} clearLabel="清空"/>}
       <GlassButtonGroup size="sm" className="ops-toolbar" aria-label="批量处置操作" tempo="quick" disabled={busy}>
-        <GlassButtonGroupItem className="oq-batch-submit" disabled={disabledBatch} onClick={()=>void submitBatch()}>{busy?'处理中…':`应用到 ${selected.size} 项`}</GlassButtonGroupItem>
+        <GlassButtonGroupItem className="oq-batch-submit" disabled={disabledBatch} aria-describedby={describedBy} onClick={()=>void submitBatch()}>{busy?'处理中…':`应用到 ${eligibleCount} 项`}</GlassButtonGroupItem>
         <GlassButtonGroupSeparator/>
         <GlassButtonGroupItem className="oq-batch-clear" onClick={cancel}>取消选择</GlassButtonGroupItem>
       </GlassButtonGroup>
@@ -373,7 +440,17 @@ export function Quality(props: Management) {
   const detailUrl = selectedId ? '/api/admin/quality?'+new URLSearchParams({view:'queue',id:selectedId,size:'12'}).toString() : ''
   const detail = useData<QualityData>(detailUrl, epoch)
   const data = queue.data
-  const items = data?.items || []
+  const items = data?.items ?? emptyItems
+  const canManage = !!data?.capabilities.manage
+  const canNote = !!data?.capabilities.note
+  const batch = useMemo(
+    () => reconcileBatchSelection(selected, items, canManage),
+    [selected, items, canManage],
+  )
+  const selectableIds = useMemo(
+    () => new Set(batch.selectable.map(item => item.id)),
+    [batch.selectable],
+  )
 
   useEffect(()=>{
     const media = window.matchMedia(narrowScreen)
@@ -388,10 +465,18 @@ export function Quality(props: Management) {
       const next = items[0]?.id || ''
       setSelectedId(next)
       if(selectedId) setDrawer(false)
-      setSelected(new Set())
       setAction(null)
     }
-  },[data,selectedId])
+  },[data,items,selectedId])
+
+  useEffect(() => {
+    if (!data) return
+    setSelected(current => {
+      if (!current.size) return current
+      const next = reconcileBatchSelection(current, items, canManage).selectedIds
+      return next.size === current.size ? current : next
+    })
+  }, [data, items, canManage])
 
   useEffect(()=>{ setSelected(new Set()); setAction(null); setIssue(null) },[kind,status,severity,assignee,query,page])
   useEffect(()=>{ if(action!==null){ setActor(''); setMessage(''); setUntil('') } },[selectedId,action])
@@ -400,7 +485,6 @@ export function Quality(props: Management) {
   const checkError = (reason: unknown, fallback: string,scope:string) => {
     const text = reason instanceof ApiIssue ? reason.message : fallback
     setIssue({message:text,scope})
-    if (reason instanceof ApiIssue && [401,403].includes(reason.status)) window.dispatchEvent(new Event('swan-role-check'))
     if (reason instanceof ApiIssue && reason.status===409) refresh()
   }
   const request = async (body: object, done: string) => {
@@ -416,11 +500,21 @@ export function Quality(props: Management) {
   const row = items.find(item=>item.id===selectedId)
   const target = row?(detail.data?.selected || (data?.selected?.id===selectedId?data.selected:row)):null
   const assignees = data?.assignees || []
-  const canManage = !!data?.capabilities.manage
-  const canNote = !!data?.capabilities.note
   const toggle=useCallback((id:string,on:boolean)=>setSelected(current=>{
-    const next=new Set(current); if(on && next.size<40) next.add(id); else next.delete(id); return next
-  }),[])
+    const next=new Set<string>()
+    for (const existing of current) {
+      if (selectableIds.has(existing)) next.add(existing)
+    }
+    if (on) {
+      if (selectableIds.has(id) && next.size<MAX_BATCH) next.add(id)
+    } else {
+      next.delete(id)
+    }
+    return next
+  }),[selectableIds])
+  const toggleAll=useCallback((on:boolean)=>{
+    setSelected(on ? new Set(batch.selectable.map(item=>item.id)) : new Set())
+  },[batch.selectable])
   const chooseItem = useCallback((id:string) => {
     if(id!==selectedId) {
       setAction(null)
@@ -434,8 +528,7 @@ export function Quality(props: Management) {
   const counts = data?.counts
   const filtering = kind!=='all'||status!=='all'||severity!=='all'||assignee!=='all'||!!search
   const clearFilters = ()=>{ setKind('all'); setStatus('all'); setSeverity('all'); setAssignee('all'); setSearch(''); setQuery(''); setPage(1) }
-  const allChecked = items.length>0 && items.every(item=>selected.has(item.id))
-  const toggleAll=(on:boolean)=>setSelected(new Set(on?items.slice(0,40).map(item=>item.id):[]))
+  const selectAllDisabled = busy || batch.selectable.length===0
   const actionItem = target
   const submitCurrent = async () => {
     if (!actionItem) return
@@ -570,14 +663,16 @@ export function Quality(props: Management) {
           <Icon name="recent" size={16}/>
         </GlassButton>
       </header>
-      {canManage&&selected.size>0&&<BatchActions items={items} selected={selected} canNote={canNote} assignees={assignees}
+      {canManage&&batch.chosen.length>0&&<BatchActions chosen={batch.chosen} canNote={canNote} assignees={assignees}
         busy={busy} request={request} cancel={()=>setSelected(new Set())}/>}
       <div className="oq-split">
         <div className="oq-list-panel" aria-busy={!data}>
           <div className="oq-list-summary">
-            {canManage&&items.length>0&&<label className="oq-select-all">
-              <input type="checkbox" checked={allChecked} ref={node=>{if(node)node.indeterminate=selected.size>0&&!allChecked}} onChange={event=>toggleAll(event.target.checked)}/>
-              <span><Icon name="check" size={12}/></span>{allChecked?'取消全选':'选择本页'}
+            {canManage&&<label className="oq-select-all" data-disabled={selectAllDisabled||undefined}>
+              <input type="checkbox" checked={batch.allChecked} disabled={selectAllDisabled}
+                ref={node=>{if(node)node.indeterminate=batch.indeterminate}}
+                onChange={event=>toggleAll(event.target.checked)}/>
+              <span><Icon name="check" size={12}/></span>{batch.allChecked?'取消全选':'选择本页'}
             </label>}
             <span>共 {num(data?.total)} 项</span>
             {filtering&&<GlassButton size="sm" onClick={clearFilters}>清除筛选</GlassButton>}
@@ -588,8 +683,8 @@ export function Quality(props: Management) {
             {filtering?<GlassButton size="sm" onClick={clearFilters}>清除全部筛选</GlassButton>:
               !data.scan&&<p>{data.capabilities.scan?'开始首次扫描后可查看质量事项。':'请联系有权扫描的成员运行首次扫描。'}</p>}
           </div>:<div className="oq-rows">
-            {items.map(item=><QueueRow key={item.id} item={item} active={item.id===selectedId} checked={selected.has(item.id)}
-              canManage={canManage} select={chooseItem} toggle={toggle}/>)}
+            {items.map(item=><QueueRow key={item.id} item={item} active={item.id===selectedId} checked={batch.selectedIds.has(item.id)}
+              canManage={canManage} disabled={busy || !selectableIds.has(item.id)} select={chooseItem} toggle={toggle}/>)}
           </div>}
           {data&&items.length>0&&<footer className="oq-list-foot">
             <PageTurn label="质量队列分页" jump={false} page={data.page||1} pages={data.pages||1} change={setPage}/>

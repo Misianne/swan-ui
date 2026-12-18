@@ -10,7 +10,7 @@ type Props = {
   kind: 'glass' | 'community'
   demo: string
   title: string
-  onExit: () => void
+  onExit: (restoreFocus?: boolean) => void
 }
 const skeleton = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main id="swan-device-root"></main></body></html>'
 
@@ -108,16 +108,22 @@ export function ExampleFrame({ locale, kind, demo, title, card = false, report }
 export function DevicePreview({ locale, kind, demo, title, onExit }: Props) {
   const [phase, setPhase] = useState<FramePhase>('loading')
   const [attempt, setAttempt] = useState(0)
+  const errorBox = useRef<HTMLDivElement>(null)
   const t = labels(locale)
+  function exitToDesktop() {
+    const active = typeof document !== 'undefined' ? document.activeElement : null
+    const fromError = !active || active === document.body || !!errorBox.current?.contains(active)
+    onExit(fromError)
+  }
   return <div className="sw-device-area" data-phase={phase} aria-busy={phase === 'loading'}>
     <div className="sw-device">
       <ExampleFrame key={attempt} {...{ locale, kind, demo, title }} report={setPhase} />
       {phase === 'loading' && <span className="sw-device-loading" aria-hidden />}
-      {phase === 'error' && <div role="alert" className="sw-device-error">
+      {phase === 'error' && <div ref={errorBox} role="alert" className="sw-device-error">
         <GlassButtonGroup orientation="vertical" size="sm" tempo="quick" className="bg-surface text-foreground" aria-label={t.phone}>
           <GlassButtonGroupItem onClick={() => { setPhase('loading'); setAttempt(n => n + 1) }}>{t.retryDevice}</GlassButtonGroupItem>
           <GlassButtonGroupSeparator />
-          <GlassButtonGroupItem onClick={onExit}>{t.wide}</GlassButtonGroupItem>
+          <GlassButtonGroupItem onClick={exitToDesktop}>{t.wide}</GlassButtonGroupItem>
         </GlassButtonGroup>
       </div>}
     </div>

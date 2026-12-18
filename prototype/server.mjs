@@ -23,7 +23,8 @@ import { publication } from './src/publication.mjs'
 import { openTraffic } from './src/traffic.mjs'
 import { openStudio } from './src/studio.mjs'
 import { openGeneration } from './src/generation.mjs'
-import { featureHead, profileHead, sharingHead, withCommunityLinks } from './src/community-share.mjs'
+import { collectionHead, featureHead, profileHead, projectHead, sharingHead, withCommunityLinks } from './src/community-share.mjs'
+import { byExample } from '../liquid-glass/src/site/collection/showcase/manifest.ts'
 import { createCovers } from './src/feature-cover.mjs'
 import { serviceStatus } from './src/service-status.mjs'
 import { cleanCover, limits, previewPolicy } from './src/studio-content.mjs'
@@ -145,11 +146,11 @@ class RequestError extends Error {
   }
 }
 
-function validateNameAndPassword(data) {
+function validateNameAndPassword(data, demoLogin=false) {
   const name = typeof data.name === 'string' ? data.name.normalize('NFKC').trim() : ''
   check(/^[\p{L}\p{N}_.@-]{2,32}$/u.test(name), '用户名需为 2 至 32 位，可用汉字、字母、数字及 _ . @ -')
   const password = data.password
-  check(typeof password === 'string' && password.trim() && [...password].length >= 8 &&
+  check(typeof password === 'string' && password.trim() && ([...password].length >= 8 || demoLogin && /^\d{6}$/.test(password)) &&
     [...password].length <= 128, '密码需为 8 至 128 个字符，且不能全为空格')
   return { name, login: name.toLowerCase(), password }
 }
@@ -268,7 +269,7 @@ function openStore(path, opsFile, rawLibrary, rawMotion, secure, cookieName, dem
   async function identify(body, signup, peer) {
     if (signup) check(ops.config().registration, '本站已暂停注册', 403)
     if (signup) platform.validateConsent(body)
-    const {name, login, password} = validateNameAndPassword(body)
+    const {name, login, password} = validateNameAndPassword(body,!signup&&demo===true)
     const clearAttempts=guard.login(peer,login,signup)
     if (signup) ops.admit(body.invitation)
     const prior = signup ? null : lookup.get(login)
@@ -290,7 +291,16 @@ function openStore(path, opsFile, rawLibrary, rawMotion, secure, cookieName, dem
       }
     } else {
       const current=lookup.get(login)
-      check(prior&&current&&current.id===prior.id&&timingSafeEqual(hash,current.password_hash),'用户名或密码不正确',401)
+      check(prior&&current&&current.id===prior.id,'用户名或密码不正确',401)
+      // The demo's six-digit value is never an ordinary login password.
+      if(password.length<8||!timingSafeEqual(hash,current.password_hash)){
+        // The admin gate cannot complete a password change. Leave both the
+        // credential and its five attempts for the member's sign-in page.
+        const challenge=body.portal!=='admin'&&platform.life.temporary.exchange(prior,password)
+        check(challenge,'用户名或密码不正确',401)
+        clearAttempts()
+        return challenge
+      }
     }
     clearAttempts()
     return lookup.get(login)
@@ -458,6 +468,7 @@ function openStore(path, opsFile, rawLibrary, rawMotion, secure, cookieName, dem
       if (path === '/api/register' || path === '/api/login') {
         const sample=demo&&path==='/api/login'&&walkthrough?.(data.preview)
         row = await identify(sample||data, path === '/api/register',peer)
+        if (row.passwordChangeRequired) return row
         check(!ops.disabled(row.id), '该账号已停用', 403)
         ops.signIn(row.id, path === '/api/register')
         session(res, hash, row)
@@ -503,7 +514,36 @@ function sourceList(value, name) {
   return enabled
 }
 
-function readiness(files, dist, publicUrl, store, developmentReady) {
+// Use the HTTP build when present. The file-mode launcher is generated separately
+// and can still point to a previous Vite build after a frontend-only rebuild.
+function dashboardReader(files, dist) {
+  const entry = files.get('/dashboard')?.path ?? join(dist, 'dashboard.html')
+  return async () => {
+    const unavailable = '工作台资源尚未就绪，请稍后重试。'
+    let content
+    try {
+      content = await readFile(entry)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      throw new RequestError(unavailable, 503)
+    }
+    const html = content.toString('utf8')
+    check(html.trim(), unavailable, 503)
+    // Only the build's own URL index may supply filesystem paths. De-duplicate
+    // the module script and its preload, and never fetch a remote dependency.
+    const assets = new Set()
+    for (const tag of html.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
+      const url = /\s(?:src|href)\s*=\s*["'](?:\.\/|\/)?(assets\/[^"'?#\s]+)/i.exec(tag[0])
+      if (!url) continue
+      const asset = files.get('/' + url[1])
+      check(asset, unavailable, 503)
+      assets.add(asset.path)
+    }
+    return { content, assets }
+  }
+}
+
+function readiness(files, dashboard, publicUrl, store, developmentReady) {
   const required = ['/', '/components', '/sites', '/inspiration', '/docs/ai', '/admin', '/community', '/privacy', '/copyright',
     '/r/button.json', '/llms.txt', '/sitemap.xml', '/robots.txt']
   // The film is optional. A release that includes it must include the poster and all captions.
@@ -517,7 +557,8 @@ function readiness(files, dist, publicUrl, store, developmentReady) {
       if (developmentReady) return (await developmentReady()) === true
       const assets = required.map(route => files.get(route)?.path)
       if (assets.some(path => !path)) return false
-      const info = await Promise.all([...assets, join(dist,'dashboard.html')].map(file => stat(file)))
+      const workspace = await dashboard()
+      const info = await Promise.all([...assets, ...workspace.assets].map(file => stat(file)))
       if (info.some(entry => !entry.isFile() || !entry.size)) return false
       if (!publicUrl) return true
       const robots = await readFile(files.get('/robots.txt').path,'utf8')
@@ -584,7 +625,8 @@ export function createSwanServer({
     }
   })
   const {files, redirects} = publishedSite(site)
-  const ready = readiness(files,dist,publicUrl,store,developmentReady)
+  const dashboard = dashboardReader(files, dist)
+  const ready = readiness(files,dashboard,publicUrl,store,developmentReady)
   const status=serviceStatus({database,opsFile,ready})
   const ai = createAI({ library, motion, site, publicUrl, publicSources, publication:store.publishing })
   const upstream = upstreamMonitor({
@@ -884,7 +926,13 @@ export function createSwanServer({
         let content = await readFile(file.path)
         if(file.mime.startsWith('text/html'))content=demoHTML(content)
         if (found && publicWork) content = Buffer.from(sharingHead(content.toString('utf8'),publicWork,siteOrigin,path))
-        if (found && !publicWork && community?.get('author')) {
+        if (found && !publicWork && community?.get('collection')) {
+          const hub = store.publicCreator('community')
+          const id = community.get('collection')
+          if (hub.collections.some(row => row.id === id)) {
+            content = Buffer.from(collectionHead(content.toString('utf8'), hub, id, siteOrigin, path))
+          } else res.setHeader('X-Robots-Tag', 'noindex')
+        } else if (found && !publicWork && community?.get('author')) {
           try {
             const profile=store.publicCreator(community.get('author'))
             content=Buffer.from(profileHead(content.toString('utf8'),profile,community.get('album'),siteOrigin,path))
@@ -897,6 +945,13 @@ export function createSwanServer({
           if(feature&&feature.id===community.get('feature')){
             content=Buffer.from(featureHead(content.toString('utf8'),feature,siteOrigin,path))
           }else res.setHeader('X-Robots-Tag','noindex')
+        }
+        if (found && path === prefix + '/sites' && detailParams.has('project') && !detailParams.has('item')) {
+          const id = detailParams.get('project')
+          const project = byExample(id)
+          if (project && store.publishing.visible(id)) {
+            content = Buffer.from(projectHead(content.toString('utf8'), project, siteOrigin, path))
+          } else res.setHeader('X-Robots-Tag', 'noindex')
         }
         if (path === '/sitemap.xml') {
           const published=store.publishing.sitemap(content.toString('utf8'))
@@ -922,7 +977,8 @@ export function createSwanServer({
       }
       if (pages.has(path)) {
         check(req.method === 'GET' || req.method === 'HEAD', '不支持此请求方式', 405)
-        const content = demoHTML(await readFile(join(dist, pages.get(path))))
+        const page = pages.get(path)
+        const content = demoHTML(page === 'dashboard.html' ? (await dashboard()).content : await readFile(join(dist, page)))
         applySecurityHeaders(res,{...security,html:content.toString('utf8')},{overwrite:true})
         res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Content-Length':content.length})
         res.end(req.method === 'HEAD' ? undefined : content)

@@ -142,4 +142,26 @@ export async function accountActions({ author, other, owner, guest, check, regis
   const final = await member(account)
   check(final.address === address && final.closure.canClose && final.sessions === 1 &&
     !final.demoResetCode && !(await inspect()).disabled, 'ACCOUNT_RESTORED')
+
+  // Only the new fixture member is eligible. No account password or grant
+  // may be written to the diagnostic output, even on a failed check.
+  const ready = await inspect()
+  check(ready.canIssueTemporary === true && !ready.temporary, 'ACCOUNT_TEMP_ELIGIBLE')
+  const issue = command('temporary', ready.revision, { confirmed: true, reason: 'support' })
+  await other(admin, issue, 403)
+  await owner(admin, { ...issue, confirmed: false }, 400)
+  const receiptOnce = await owner(admin, issue)
+  check(receiptOnce.temporary?.password === '123456' &&
+    receiptOnce.temporary.expiresAt > Date.now() && !(await inspect()).temporary, 'ACCOUNT_TEMP_RECEIPT')
+  await revoked(member)
+  const challenge = await visitor('/api/login', { name, password: receiptOnce.temporary.password }, 200, true)
+  check(challenge?.passwordChangeRequired === true && typeof challenge.grant === 'string' &&
+    challenge.grant.length >= 32 && challenge.expiresAt > Date.now() &&
+    Object.keys(challenge).length === 3 && (await visitor('/api/me')).user === null, 'ACCOUNT_TEMP_LIMITED')
+  password = randomUUID()
+  const finish = { action: 'temporary', grant: challenge.grant, password }
+  check((await visitor(reset, finish)).ok === true && (await visitor('/api/me')).user === null, 'ACCOUNT_TEMP_RELOGIN')
+  await visitor(reset, finish, 410)
+  member = await signIn()
+  check((await member(account)).sessions === 1, 'ACCOUNT_TEMP_FINAL')
 }

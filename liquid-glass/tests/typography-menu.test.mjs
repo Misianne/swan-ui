@@ -10,7 +10,7 @@ import { UI } from '../src/site/ui.ts'
 const source = readFileSync(new URL('../src/site/typography-menu.tsx', import.meta.url), 'utf8')
 
 // Exercise the panel's real options without loading the SDK, the glass engine or the session.
-async function fixture(font = 'default', size = 'default') {
+async function fixture(font = 'default', size = 'default', width = 1280) {
   const state = { font, size }
   const picks = []
   const { code } = await transformWithOxc(source.slice(source.indexOf('const FONT_PREVIEW')), 'typography-menu.tsx', {
@@ -18,6 +18,7 @@ async function fixture(font = 'default', size = 'default') {
   })
   const scope = {
     React: { Fragment: 'fragment' },
+    window: { matchMedia: (query) => ({ matches: width <= Number(query.match(/(\d+)px/)[1]) }) },
     element: (type, props, ...children) => {
       const view = { ...props, children }
       // Components are called as the renderer would; host elements stay in the tree.
@@ -33,13 +34,15 @@ async function fixture(font = 'default', size = 'default') {
     GlassDropdownMenuSeparator: 'menu-separator',
     GlassDropdownMenuTrigger: 'menu-trigger',
     GlassButtonGroupItem: 'group-item',
+    GlassButtonGroupSeparator: 'group-separator',
     LOCALES,
     FONT_FAMILIES,
     FONT_SIZES,
     UI,
   }
-  const build = runInNewContext(code.replace(/^export /gm, '') + '\nTypographyPanel', scope)
-  return { render: (locale) => build({ locale }), state, picks }
+  const { TypographyPanel, PreferenceTriggers } = runInNewContext(
+    code.replace(/^export /gm, '') + '\n({ TypographyPanel, PreferenceTriggers })', scope)
+  return { render: (locale) => TypographyPanel({ locale }), triggers: PreferenceTriggers, state, picks }
 }
 
 const kids = (node) => (node && typeof node === 'object' && Array.isArray(node.children) ? node.children.flat(Infinity) : [])
@@ -57,6 +60,18 @@ function text(node) {
   if (typeof node === 'string') return node
   return kids(node).map(text).join('')
 }
+
+test('语言和字体共用玻璃分隔线，收起字体时不残留多余竖线', async () => {
+  const controls = (panel, workspace = false) => collect(
+    panel.triggers({ locale: 'zh', workspace }),
+    (node) => node.type === 'group-separator' || node.type === 'menu-trigger',
+  ).map((node) => node.payload || node.type)
+  const wide = await fixture('default', 'default', 441)
+  assert.deepEqual(controls(wide), ['language', 'group-separator', 'type'])
+  assert.deepEqual(controls(wide, true), ['language', 'group-separator', 'type', 'group-separator'])
+  const narrow = await fixture('default', 'default', 440)
+  assert.deepEqual(controls(narrow), ['language'])
+})
 
 const radios = (group) => collect(group, (node) => node.role === 'radio')
 const nameOf = (radio) => text(collect(radio, (node) => node.type === 'span' && !node.role)[0])

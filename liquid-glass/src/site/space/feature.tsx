@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from '@/components/liquid-glass'
 import { FrameSection } from '../chrome'
 import { localizedPath, type Locale } from '../i18n'
@@ -14,13 +14,50 @@ export function featureUrl(locale:Locale,id?:string) {
   return localizedPath('/community?tab=picks'+(id?'&feature='+encodeURIComponent(id):''),locale)
 }
 export function FeatureIntro({locale,feature,active}:{locale:Locale;feature:Feature;active:boolean}){
-  const [state,setState]=useState('')
+  const scope=`${locale}:${feature.id}`
+  const [notice,setNotice]=useState<{scope:string;text:string}>({scope,text:''})
+  const copySeqRef=useRef(0)
+  const copyTimerRef=useRef<number|undefined>(undefined)
+  const featureScopeRef=useRef(scope)
   const t=copyFor(locale),w=words(locale)
   const url=featureUrl(locale,feature.id)
+  const state=notice.scope===scope?notice.text:''
+  function clearCopyTimer(){
+    if(copyTimerRef.current!==undefined){
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current=undefined
+    }
+  }
+  useEffect(()=>()=>{
+    copySeqRef.current+=1
+    clearCopyTimer()
+  },[])
+  useEffect(()=>{
+    if(featureScopeRef.current===scope)return
+    featureScopeRef.current=scope
+    copySeqRef.current+=1
+    clearCopyTimer()
+    setNotice({scope,text:''})
+  },[scope])
   async function share(){
-    try{await navigator.clipboard.writeText(new URL(url,location.href).href);measure('share');setState(t.featureCopied)}
-    catch{setState(w.failed)}
-    window.setTimeout(()=>setState(''),1800)
+    const seq=++copySeqRef.current
+    const activeScope=scope
+    clearCopyTimer()
+    setNotice({scope:activeScope,text:''})
+    let ok=false
+    try{
+      await navigator.clipboard.writeText(new URL(url,location.href).href)
+      ok=true
+    }catch{}
+    if(copySeqRef.current!==seq||featureScopeRef.current!==activeScope)return
+    clearCopyTimer()
+    if(ok){measure('share');setNotice({scope:activeScope,text:t.featureCopied})}
+    else setNotice({scope:activeScope,text:w.failed})
+    copyTimerRef.current=window.setTimeout(()=>{
+      if(copySeqRef.current!==seq||featureScopeRef.current!==activeScope)return
+      copyTimerRef.current=undefined
+      setNotice({scope:activeScope,text:''})
+    },1800)
   }
   return <section className="ed-banner" data-tone={feature.tone}>
     <div>

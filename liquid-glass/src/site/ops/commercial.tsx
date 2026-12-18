@@ -1,6 +1,7 @@
 import { SwanSelect } from '@/site/controls/choice'
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassTabs } from '@/components/liquid-glass'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Icon } from '../space/controls'
 import { Action, fields, money, type Policy } from '../space/portal'
 import { Dialog } from '../space/preview'
 import { dateTime, FormActions, Pill, Toggle, useDesk, ViewLink, type Management } from './management'
@@ -81,16 +82,55 @@ const orderLabel={pending:'待支付',paid:'已支付',cancelled:'已取消',ref
 const payoutLabel={done:'已结算',pending:'待结算',rejected:'未通过'}
 type Question={type:'refund'|'payout';amount:number;title:string;id:string;note:string;fullPrice?:number;refunded?:number}
 const tabs={refund:'退款审核',payout:'结算申请',order:'模拟订单',coupons:'优惠码',reconcile:'对账中心'} as const
+function hasFinancePermission(
+  props:{owner?:boolean;permissions?:readonly string[]},
+  permission:'finance.settings'|'finance.manage',
+){
+  if(props.owner)return true
+  if(!Array.isArray(props.permissions))return false
+  return props.permissions.includes('*')||props.permissions.includes(permission)
+}
 export function Business(props:Management){
   const {data,wait,issue,busy,submit,clear}=useDesk<Sales>(props,'business')
+  const canSettings=hasFinancePermission(props,'finance.settings')
+  const canManage=hasFinancePermission(props,'finance.manage')
+  const settingsAllowed=useRef(canSettings)
+  const manageAllowed=useRef(canManage)
+  settingsAllowed.current=canSettings
+  manageAllowed.current=canManage
   const [tab,choose]=useState<keyof typeof tabs>('refund')
   const [row,select]=useState<Question>()
   const [config,openConfig]=useState(false)
   const [campaign,openCampaign]=useState(false)
   const [coupon,editCoupon]=useState<Coupon|'new'>()
+  useEffect(()=>{
+    if(canSettings)return
+    if(config){clear();openConfig(false)}
+  },[canSettings,config])
+  useEffect(()=>{
+    if(canManage)return
+    if(row||campaign||coupon){
+      clear()
+      if(row)select(undefined)
+      if(campaign)openCampaign(false)
+      if(coupon)editCoupon(undefined)
+    }
+  },[canManage,row,campaign,coupon])
   if(!data)return wait
   const {settings:p,summary,orders,payouts,demo,coupons,reconciliation}=data
   const close=()=>{clear();select(undefined);openConfig(false);openCampaign(false);editCoupon(undefined)}
+  const openSettingsDialog=()=>{if(!settingsAllowed.current)return;clear();openConfig(true)}
+  const openCampaignDialog=()=>{if(!manageAllowed.current)return;clear();openCampaign(true)}
+  const openDecision=(next:Question)=>{if(!manageAllowed.current)return;clear();select(next)}
+  const openCouponDialog=(next:Coupon|'new')=>{if(!manageAllowed.current)return;clear();editCoupon(next)}
+  const submitSettings=(body:object|(()=>Promise<object>),label:string,done?:()=>void)=>{
+    if(!settingsAllowed.current)return Promise.resolve()
+    return submit(body,label,done)
+  }
+  const submitManage=(body:object|(()=>Promise<object>),label:string,done?:()=>void)=>{
+    if(!manageAllowed.current)return Promise.resolve()
+    return submit(body,label,done)
+  }
   const refunds=orders.filter(it=>it.state==='refunding')
   const count={refund:refunds.length,payout:payouts.filter(it=>it.state==='pending').length,order:orders.length,coupons:coupons.length,reconcile:reconciliation.anomalies.length}
   const campaignData=p.campaign
@@ -105,11 +145,20 @@ export function Business(props:Management){
       <div><h2>定价与结算</h2>
         <p>{demo?'演示账目独立保存。真实支付渠道始终关闭，不扣款、转账或提现。':'仅保存商业配置，真实交易与付款均关闭。'}</p>
       </div>
-      <GlassButtonGroup className="ops-toolbar bg-surface text-foreground" size="sm" tempo="quick" aria-label="定价与活动" disabled={busy}>
-        <GlassButtonGroupItem onClick={()=>{clear();openConfig(true)}}>定价设置</GlassButtonGroupItem>
+      {canSettings&&canManage?<GlassButtonGroup className="ops-toolbar bg-surface text-foreground" size="sm" tempo="quick" aria-label="定价与活动" disabled={busy}>
+        <GlassButtonGroupItem onClick={openSettingsDialog}>定价设置</GlassButtonGroupItem>
         <GlassButtonGroupSeparator/>
-        <GlassButtonGroupItem onClick={()=>{clear();openCampaign(true)}}>活动设置</GlassButtonGroupItem>
-      </GlassButtonGroup>
+        <GlassButtonGroupItem onClick={openCampaignDialog}>活动设置</GlassButtonGroupItem>
+      </GlassButtonGroup>:canSettings?<div className="pc-head-end">
+        <GlassButtonGroup className="ops-toolbar bg-surface text-foreground" size="sm" tempo="quick" aria-label="定价设置" disabled={busy}>
+          <GlassButtonGroupItem onClick={openSettingsDialog}>定价设置</GlassButtonGroupItem>
+        </GlassButtonGroup>
+      </div>:canManage?<div className="pc-head-end">
+        <span className="pc-readonly" role="status"><Icon name="lock" size={14}/>定价设置仅只读，不可修改定价与分成</span>
+        <GlassButtonGroup className="ops-toolbar bg-surface text-foreground" size="sm" tempo="quick" aria-label="活动设置" disabled={busy}>
+          <GlassButtonGroupItem onClick={openCampaignDialog}>活动设置</GlassButtonGroupItem>
+        </GlassButtonGroup>
+      </div>:<span className="pc-readonly" role="status"><Icon name="lock" size={14}/>只读权限，仅可查看对账、定价与订单结算摘要</span>}
     </div>
     <div className="sn-panel pc-summary">
       {demo&&<dl className="pc-totals">
@@ -140,36 +189,50 @@ export function Business(props:Management){
           value,label:<>{tabs[value]} <span className="pc-count">{count[value]}</span></>,
         }))}/>
     </div>
-    {['refund','payout','order'].includes(tab)&&<div className="pm-order-list pc-orders">
-      {tab==='payout'?payouts.length?payouts.map(p=><section key={p.id}>
-        <div>
-          <b>{p.creator||'创作者'}</b>
-          <p>{dateTime(p.sent)} · #{p.id.slice(-8)}</p>
-          {p.note&&<p>{p.note}</p>}
-        </div>
-        <strong>{money(p.amount)}</strong>
-        <span className="pc-state" data-tone={p.state==='pending'?'open':'quiet'}>{payoutLabel[p.state]}</span>
-        {p.state==='pending'&&<button className="sn-button" onClick={()=>select({id:p.id,amount:p.amount,type:'payout',title:(p.creator||'创作者')+' · 模拟结算',note:p.note})}>复核</button>}
-      </section>):<p className="pc-empty">暂无结算申请</p>:!list.length?<p className="pc-empty">{tab==='refund'?'暂无待审核的退款申请':'暂无模拟订单'}</p>:
-        list.map(o=><section key={o.id}>
+    {['refund','payout','order'].includes(tab)&&<>
+      {!canManage&&<p className="pc-readonly-note" role="status"><Icon name="lock" size={14}/>{
+        tab==='payout'?'仅可查看结算申请摘要，无结算处置权限。':
+        tab==='refund'?'仅可查看退款申请摘要，无退款处置权限。':
+        '仅可查看模拟订单摘要，无订单与退款处置权限。'
+      }</p>}
+      <div className="pm-order-list pc-orders">
+        {tab==='payout'?payouts.length?payouts.map(p=><section key={p.id}>
           <div>
-            <b>{o.title}</b>
-            <p>{dateTime(o.created)} · #{o.id.slice(-8)}</p>
-            <p className="pc-facts">
-              {o.paid&&<><span>实付 {money(o.price)}</span><span>分成 {money(o.cut)}</span></>}
-              {o.refunded>0&&<span>已退 {money(o.refunded)}</span>}
-              {o.couponCode&&<code>{o.couponCode}</code>}
-            </p>
+            <b>{p.creator||'创作者'}</b>
+            <p>{dateTime(p.sent)} · #{p.id.slice(-8)}</p>
+            {p.note&&<p>{p.note}</p>}
           </div>
-          <strong>{o.state==='refunding'?<><span>本次待退 </span>{money(o.requested)}</>:money(o.netPrice)}</strong>
-          <span className="pc-state" data-tone={o.state==='refunding'?'open':o.state==='paid'?'ok':'quiet'}>{orderLabel[o.state]}</span>
-          {o.state==='refunding'&&<button className="sn-button" onClick={()=>select({id:o.id,amount:o.requested||o.price,type:'refund',title:o.title,note:o.note,fullPrice:o.price,refunded:o.refunded})}>处理退款</button>}
-        </section>)}
-    </div>}
-    {tab==='coupons'&&<><CouponManager data={data} busy={busy} submit={submit} onNew={()=>{clear();editCoupon('new')}} onEdit={value=>{clear();editCoupon(value)}}/>{!coupon&&issue}</>}
+          <strong>{money(p.amount)}</strong>
+          <span className="pc-state" data-tone={p.state==='pending'?'open':'quiet'}>{payoutLabel[p.state]}</span>
+          {p.state==='pending'&&(canManage
+            ?<button type="button" className="sn-button" onClick={()=>openDecision({id:p.id,amount:p.amount,type:'payout',title:(p.creator||'创作者')+' · 模拟结算',note:p.note})}>复核</button>
+            :<span className="pc-readonly-tag">只读</span>)}
+        </section>):<p className="pc-empty">暂无结算申请</p>:!list.length?<p className="pc-empty">{tab==='refund'?'暂无待审核的退款申请':'暂无模拟订单'}</p>:
+          list.map(o=><section key={o.id}>
+            <div>
+              <b>{o.title}</b>
+              <p>{dateTime(o.created)} · #{o.id.slice(-8)}</p>
+              <p className="pc-facts">
+                {o.paid&&<><span>实付 {money(o.price)}</span><span>分成 {money(o.cut)}</span></>}
+                {o.refunded>0&&<span>已退 {money(o.refunded)}</span>}
+                {o.couponCode&&<code>{o.couponCode}</code>}
+              </p>
+            </div>
+            <strong>{o.state==='refunding'?<><span>本次待退 </span>{money(o.requested)}</>:money(o.netPrice)}</strong>
+            <span className="pc-state" data-tone={o.state==='refunding'?'open':o.state==='paid'?'ok':'quiet'}>{orderLabel[o.state]}</span>
+            {o.state==='refunding'&&(canManage
+              ?<button type="button" className="sn-button" onClick={()=>openDecision({id:o.id,amount:o.requested||o.price,type:'refund',title:o.title,note:o.note,fullPrice:o.price,refunded:o.refunded})}>处理退款</button>
+              :<span className="pc-readonly-tag">只读</span>)}
+          </section>)}
+      </div>
+    </>}
+    {tab==='coupons'&&<><CouponManager data={data} busy={busy} canManage={canManage} submit={submitManage} onNew={()=>openCouponDialog('new')} onEdit={openCouponDialog}/>{!coupon&&issue}</>}
     {tab==='reconcile'&&<ReconciliationPanel data={data}/>}
-    {row&&<Dialog title={tabs[row.type]} onClose={()=>{if(!busy)close()}}>
-      <form className="sp-form pc-form" onSubmit={e=>void submit({...fields(e),type:row.type,id:row.id},'模拟账目已更新',close)}>
+    {canManage&&row&&<Dialog title={tabs[row.type]} onClose={()=>{if(!busy)close()}}>
+      <form className="sp-form pc-form" onSubmit={e=>{
+        if(!manageAllowed.current){e?.preventDefault();return}
+        void submitManage({...fields(e),type:row.type,id:row.id},'模拟账目已更新',close)
+      }}>
         <div className="pc-review"><b>{row.title}</b><strong>{money(row.amount)}</strong></div>
         {row.type==='refund'&&row.fullPrice!==undefined&&<p>订单实付 {money(row.fullPrice)} · 累计已退 {money(row.refunded||0)}</p>}
         {row.note&&<blockquote>{row.note}</blockquote>}
@@ -179,11 +242,12 @@ export function Business(props:Management){
         {issue}<FormActions busy={busy} cancel={close} confirm="确认处理"/>
       </form>
     </Dialog>}
-    {config&&<Dialog title="会员定价与作者分成" onClose={()=>{if(!busy)close()}}>
+    {canSettings&&config&&<Dialog title="会员定价与作者分成" onClose={()=>{if(!busy)close()}}>
       <form className="sp-form pc-form" onSubmit={e=>{
+        if(!settingsAllowed.current){e?.preventDefault();return}
         const v=fields(e)
         const cents=(name:string)=>Math.round(Number(v[name])*100)
-        void submit({action:'settings',monthly:cents('monthly'),yearly:cents('yearly'),min:cents('min'),max:cents('max'),share:Number(v.share),
+        void submitSettings({action:'settings',monthly:cents('monthly'),yearly:cents('yearly'),min:cents('min'),max:cents('max'),share:Number(v.share),
           monthlyDays:Number(v.monthlyDays),yearlyDays:Number(v.yearlyDays),monthlyEnabled:v.monthlyEnabled==='on',yearlyEnabled:v.yearlyEnabled==='on'},'新定价已保存',close)
       }}>
         <p>金额单位为元。新定价仅适用于新订单，已付订单保留原分成比例。</p>
@@ -200,7 +264,7 @@ export function Business(props:Management){
         {issue}<FormActions busy={busy} cancel={close} confirm="保存设置"/>
       </form>
     </Dialog>}
-    {campaign&&<CampaignDialog data={data} busy={busy} issue={issue} submit={submit} close={close}/>}
-    {coupon&&<CouponDialog data={data} busy={busy} issue={issue} submit={submit} close={close} coupon={coupon==='new'?undefined:coupon}/>}
+    {canManage&&campaign&&<CampaignDialog data={data} busy={busy} issue={issue} submit={submitManage} close={close}/>}
+    {canManage&&coupon&&<CouponDialog data={data} busy={busy} issue={issue} submit={submitManage} close={close} coupon={coupon==='new'?undefined:coupon}/>}
   </div>
 }

@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Link, useHydrated, useLocation, useNavigate } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowUpRight01Icon } from '@hugeicons/core-free-icons'
@@ -28,6 +28,16 @@ import { SitePreview } from './site-preview'
 import { siteCopyImage } from './site-cover'
 import { ProjectDetail, projects } from './site-projects'
 import { SitesReturn } from './site-return'
+import {
+  armSiteReturn,
+  canRestoreSiteFocus,
+  clearSiteReturn,
+  disarmSiteReturn,
+  isSiteReturnArmed,
+  peekSiteReturn,
+  rememberSiteReturn,
+  resolveSiteReturnTarget,
+} from './site-focus'
 import { availableSeries } from './site-series'
 import { siteWords } from './site-words'
 import './collection.css'
@@ -99,26 +109,6 @@ async function readDetail(r: Response): Promise<Detail> {
   const data: Detail = await r.json()
   if (!isSite(data) || typeof data.prompt !== 'string' || typeof data.url !== 'string') throw new Error('site detail')
   return data
-}
-
-function UnlistedMeta() {
-  useEffect(() => {
-    const existing = document.head.querySelector<HTMLMetaElement>('meta[name="robots"]')
-    const previous = existing?.getAttribute('content') ?? undefined
-    const robot = existing ?? document.createElement('meta')
-    if (!existing) {
-      robot.setAttribute('name', 'robots')
-      document.head.appendChild(robot)
-    }
-    robot.setAttribute('content', 'noindex, nofollow')
-    return () => {
-      if (existing) {
-        if (previous === undefined) existing.removeAttribute('content')
-        else existing.setAttribute('content', previous)
-      } else robot.remove()
-    }
-  }, [])
-  return null
 }
 
 function Feedback({ locale, error, retry }: { locale: Locale; error?: Failure; retry: () => void }) {
@@ -331,6 +321,79 @@ function Gallery({ locale, search }: Base & { search: Search }) {
   // Keep the fixed-size placeholder until every initial source has settled.
   // Painting the built-in rows first made imported cards swap places later.
   const showPage = !settling
+  const gridRef = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const historyKey = typeof window !== 'undefined' && typeof window.history?.state?.key === 'string'
+    ? window.history.state.key
+    : undefined
+  // Exclude page from filterBaseKey so automatic page clamping (e.g. 60 -> 8 items)
+  // still restores focus, while manual filter/series/search changes cancel restoration.
+  const filterBaseKey = [requestedSeries, source, group, topic, mode, state.localSearch || ''].join('|')
+
+  useLayoutEffect(() => {
+    if (!showPage || !isSiteReturnArmed()) return
+    const pending = peekSiteReturn(historyKey)
+    disarmSiteReturn()
+    if (!pending || !pending.keyboard) return
+    if (pending.filterBaseKey && pending.filterBaseKey !== filterBaseKey) {
+      clearSiteReturn(historyKey)
+      return
+    }
+    if (typeof document !== 'undefined' && !canRestoreSiteFocus(document.activeElement, document.body, document.documentElement)) {
+      return
+    }
+    const viewportHeight = typeof window !== 'undefined' ? window.innerHeight || 800 : 800
+    const resolved = resolveSiteReturnTarget({
+      id: pending.id,
+      neighborIds: pending.neighborIds,
+      viewportHeight,
+      findCardLink: targetId => {
+        const cardsInDom = gridRef.current?.querySelectorAll<HTMLElement>('.sw-card[data-id]')
+        if (!cardsInDom) return null
+        for (const card of cardsInDom) {
+          if (card.dataset.id === targetId) return card.querySelector<HTMLElement>('h3 a')
+        }
+        return null
+      },
+      findAllCardLinks: () => Array.from(gridRef.current?.querySelectorAll<HTMLElement>('.sw-card h3 a') ?? []),
+      findFallbackNodes: () => {
+        const root = bodyRef.current
+        if (!root) return []
+        const ordered = [
+          root.querySelector<HTMLElement>('.sw-none button'),
+          root.querySelector<HTMLElement>('.ms-reset'),
+          root.querySelector<HTMLElement>('.sw-heading input'),
+          root.querySelector<HTMLElement>('h1'),
+        ]
+        return ordered.filter((node): node is HTMLElement => !!node)
+      },
+    })
+    if (resolved.node) {
+      if (resolved.needsScroll) {
+        resolved.node.scrollIntoView?.({ block: 'nearest', behavior: 'instant' })
+      }
+      resolved.node.focus({ preventScroll: true })
+    }
+  }, [showPage, filterBaseKey, historyKey, cards])
+
+  function rememberOpenedCard(event: MouseEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement | null
+    const link = target?.closest?.('.sw-card h3 a')
+    const card = link?.closest?.('.sw-card[data-id]') as HTMLElement | null
+    const cardId = card?.dataset?.id
+    if (!cardId) return
+    // Only restore keyboard focus when the card was opened via keyboard (detail === 0).
+    // Pure mouse clicks (detail >= 1) should not force focus rings on return.
+    if (event.detail !== 0) {
+      clearSiteReturn(historyKey)
+      return
+    }
+    const idx = cards.findIndex(row => row.id === cardId)
+    const neighborIds: string[] = []
+    if (idx >= 0 && cards[idx + 1]) neighborIds.push(cards[idx + 1].id)
+    if (idx > 0 && cards[idx - 1]) neighborIds.push(cards[idx - 1].id)
+    rememberSiteReturn({ id: cardId, filterBaseKey, neighborIds, historyKey, keyboard: true })
+  }
 
   return (
     <main className={column + ' sw-gallery ms-view'} data-view="sites">
@@ -345,9 +408,9 @@ function Gallery({ locale, search }: Base & { search: Search }) {
           ))}
         </div>
       </aside>}
-      <div className="sw-body">
+      <div className="sw-body" ref={bodyRef}>
         <div className="sw-heading">
-          <h1 className="font-display">{t.sites}</h1>
+          <h1 className="font-display" tabIndex={-1}>{t.sites}</h1>
           <SearchField section="sites" locale={locale} value={query} onValueChange={setQuery}
             placeholder={t.searchHint} suggestions={suggestions} clearLabel={t.clear} />
         </div>
@@ -414,7 +477,7 @@ function Gallery({ locale, search }: Base & { search: Search }) {
         {!settling && wantsArchive && imported.error && <p className="sw-note" role="alert">{t.indexFailed} <GlassButton size="sm" onClick={imported.retry}>{t.retry}</GlassButton></p>}
         {!settling && wantsPosts && creators.error && <p className="sw-note" role="alert">{t.creatorFailed} <GlassButton size="sm" onClick={creators.retry}>{t.retry}</GlassButton></p>}
         {showPage && cards.length > 0 ? (
-          <div className="sw-grid" aria-busy={pending || undefined}>
+          <div className="sw-grid" ref={gridRef} onClickCapture={rememberOpenedCard} aria-busy={pending || undefined}>
             {cards.map(row => <SiteCard key={row.id} row={row} locale={locale} state={cardState} />)}
           </div>
         ) : pending ? (
@@ -432,7 +495,7 @@ function Gallery({ locale, search }: Base & { search: Search }) {
           </div>
         )}
         {!pending && pages > 1 && <CatalogPager locale={locale} label={t.sites} page={page} pages={pages}
-          go={value => { if (value !== page) update({ page: value <= 1 ? undefined : value }, false) }} />}
+          go={value => { if (value !== page) { clearSiteReturn(historyKey); update({ page: value <= 1 ? undefined : value }, false) } }} />}
       </div>
     </main>
   )
@@ -445,6 +508,18 @@ export function MotionSites({ locale }: Base) {
   const item = hydrated && typeof search.item === 'string' && validId.test(search.item) ? search.item : ''
   const project = hydrated && typeof search.project === 'string' ? search.project : ''
   const detail = !!(item || project)
+  const detailId = item || project
+  const lastDetail = useRef('')
+  useEffect(() => {
+    if (detailId) {
+      lastDetail.current = detailId
+      return
+    }
+    if (lastDetail.current) {
+      armSiteReturn()
+      lastDetail.current = ''
+    }
+  }, [detailId])
   const [initiallyFiltered] = useState(() => Object.values(search).some(value => value !== undefined))
   const [fileMode, setFileMode] = useState(false)
   useEffect(() => {
@@ -471,7 +546,7 @@ export function MotionSites({ locale }: Base) {
   const t = dictionary(locale)
   return (
     <main className={column + ' sw-detail ms-view'} data-unlisted={unlisted || undefined} aria-busy={checking || undefined}>
-      {unlisted && <UnlistedMeta />}
+      {unlisted && <meta name="robots" content="noindex, nofollow" />}
       <div className="sw-content">
         <SitesReturn locale={locale} search={{ ...search, item: undefined, project: undefined }} />
         {checking && !slow ? <p className="sw-none" role="status">{t.loading}</p> :

@@ -11,7 +11,8 @@ import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { SwanArtwork } from '../swan/Artwork'
 import { turnTheme, useTheme, warmTheme } from '../theme'
-import { createAdminSessionGuard, opsFetch, readOpsResponse, request } from './api'
+import { opsFetch, readOpsResponse, request } from './api'
+import { createOpsSession, type AdminUser as User, type AdminView } from './session-state'
 import { Analytics } from './analytics'
 import { SitePreview } from './preview'
 import { Invitations } from './invitations'
@@ -24,10 +25,6 @@ import { Quality } from './quality'
 import './admin.css'
 import { useWalkthrough } from '../walkthrough'
 
-type User = {
-  id:string; name:string; role?:'owner'|'editor'|'user'|string
-  roles?:string[]; permissions?:string[]; staff?:boolean
-}
 const roleNames:Record<string,string> = {
   owner:'站长', editor:'内容编辑', reviewer:'审核员', finance:'财务', support:'客服', auditor:'只读审计',
 }
@@ -102,12 +99,13 @@ async function post(path:string, body:object, account?:string):Promise<Session> 
     method:'POST', mode:'same-origin', redirect:'error',
     headers:{'Content-Type':'application/json', ...(account?{'X-Swan-Account':account}:{})}, body:JSON.stringify(body),
   })
+  if (path === '/api/logout' && response.status === 401) return { user:null }
   return readOpsResponse<Session>(response, '请稍后重试')
 }
 function Brand() {
   return <a className="ops-brand" href="/" data-swan-hint="访问天鹅 UI"><img src="/swan.svg" alt="" width="30" height="30" />天鹅 UI</a>
 }
-function Gate({demo,user,enter}:{demo:boolean;user:User|null;enter:(u:User|null)=>void}) {
+function Gate({demo,user,expired,enter}:{demo:boolean;user:User|null;expired?:boolean;enter:(u:User|null)=>void}) {
   const [error,setError] = useState('')
   const [pending,setPending] = useState(false)
   async function submit(e:FormEvent<HTMLFormElement>) {
@@ -120,8 +118,9 @@ function Gate({demo,user,enter}:{demo:boolean;user:User|null;enter:(u:User|null)
       const result = user&&!demo ? await post('/api/logout',{},user.id) : await post('/api/login',demo ? {
         preview:'operator',
       } : {
-        name:fields.get('username'), password:fields.get('password'),
+        name:fields.get('username'), password:fields.get('password'), portal:'admin',
       })
+      if (!result || !Object.hasOwn(result,'user')) throw new Error('请从网站首页登录并完成账号验证。')
       enter(result.user)
     } catch (err) { setError((err as Error).message) }
     finally { setPending(false) }
@@ -135,6 +134,7 @@ function Gate({demo,user,enter}:{demo:boolean;user:User|null;enter:(u:User|null)
       <Brand/>
       <div className="ops-art"><SwanArtwork/></div>
       <h1>运营管理后台</h1>
+      {expired && <p role="alert">登录已过期，请重新登录。未完成的操作不会自动提交。</p>}
       <p>{demo ? user?'将从当前演示账号切换到模拟站长。':'独立演示环境 · 仅使用模拟数据' : user ? '当前账号没有后台权限。' : '请使用站长或运营账号登录。'}</p>
       <form onSubmit={submit} method="post">
         {!user && !demo && <>
@@ -210,7 +210,9 @@ function Configuration({account,refresh,onSaved,notify}:{account:string; refresh
   </form>
 }
 
-function Dashboard({user,demo,exit}:{user:User;demo:boolean;exit:()=>void}) {
+function Dashboard({user,demo,exit,recheck,denied}:{
+  user:User; demo:boolean; exit:()=>void; recheck:()=>Promise<void>; denied?:string
+}) {
   const [theme] = useTheme()
   const owner = isOwner(user)
   const permissions = permissionsOf(user)
@@ -243,6 +245,12 @@ function Dashboard({user,demo,exit}:{user:User;demo:boolean;exit:()=>void}) {
     return ()=>{ window.removeEventListener('hashchange',sync); window.clearTimeout(timer.current) }
   },[])
   useEffect(()=>{ document.title=pages[page][0]+' · 天鹅 UI' },[page])
+  useEffect(()=>{
+    if (selected===page || queryPage()!==selected) return
+    window.history.replaceState(window.history.state, '', '#'+page)
+    select(page)
+    notify('当前身份无法访问原栏目，已返回'+pages[page][0]+'。')
+  },[selected,page,notify])
   useEffect(()=>{
     function shortcut(event:KeyboardEvent) {
       if (event.key!=='/' || event.defaultPrevented || event.isComposing || event.ctrlKey ||
@@ -291,7 +299,7 @@ function Dashboard({user,demo,exit}:{user:User;demo:boolean;exit:()=>void}) {
   },[showNav])
   const groups = navigation.map(({label,items})=>({label,items:items.filter(key=>allowed(key,user))}))
   async function logout() {
-    try {await post('/api/logout',{},user?.id);exit()} catch {notify('退出失败，请重试')}
+    try {await post('/api/logout',{},user.id);exit()} catch {notify('退出失败，请重试');void recheck()}
   }
   return <div className="ops-shell" data-menu={showNav}>
     {showNav && <button type="button" className="ops-overlay" aria-label="关闭导航" onClick={()=>toggle(false)}/>}
@@ -316,7 +324,7 @@ function Dashboard({user,demo,exit}:{user:User;demo:boolean;exit:()=>void}) {
         </nav>
         <div className="ops-end">
           <GlassButtonGroup className="ops-toolbar" aria-label="后台工具" tempo="quick">
-            <GlassButtonGroupItem className="ops-icon" aria-label="刷新数据" data-swan-hint="刷新数据" onClick={()=>bump(n=>n+1)}>
+            <GlassButtonGroupItem className="ops-icon" aria-label="刷新数据" data-swan-hint="刷新数据" onClick={async()=>{await recheck();bump(n=>n+1)}}>
               <HugeiconsIcon key={refresh} className={refresh?'ops-rotate':''} icon={RefreshIcon} size={17} aria-hidden/>
             </GlassButtonGroupItem>
             <GlassButtonGroupSeparator/>
@@ -347,6 +355,7 @@ function Dashboard({user,demo,exit}:{user:User;demo:boolean;exit:()=>void}) {
     </header>
     <main className="ops-main">
       <div className="ops-body">
+        {denied && <p className="pm-issue" role="alert">{denied}</p>}
         {!analytic && page!=='manage' && <div className="ops-heading">
           <div><h1>{pages[page][0]}</h1><p>{pages[page][2]}</p></div>
           <GlassButton asChild size="sm" icon={<HugeiconsIcon icon={ArrowUpRight01Icon} size={15}/>}><a href="/" target="_blank" rel="noreferrer">访问网站</a></GlassButton>
@@ -367,35 +376,42 @@ function Dashboard({user,demo,exit}:{user:User;demo:boolean;exit:()=>void}) {
 }
 
 export function Admin() {
-  const [user,enter] = useState<User|null>()
+  const [view,show] = useState<AdminView>({version:0})
+  const {user,version,error,expired,denied}=view
   const demo=useWalkthrough()
-  const [error,fail] = useState(false)
-  const guardRef=useRef<ReturnType<typeof createAdminSessionGuard<User>>|null>(null)
+  const guardRef=useRef<ReturnType<typeof createOpsSession>|null>(null)
   const setSession=useCallback((next:User|null)=>{
-    if (guardRef.current) guardRef.current.set(next)
-    else { enter(next); fail(false) }
+    guardRef.current?.set(version,next)
+  },[version])
+  const recheck=useCallback(async()=>{
+    guardRef.current?.clearMessage()
+    await guardRef.current?.check()
   },[])
   useEffect(()=>{
-    const guard=createAdminSessionGuard<User>(()=>request<Session>('/api/me'),enter,fail)
+    const guard=createOpsSession(show)
     guardRef.current=guard
     const check=()=>{void guard.check()}
     const restored=(e:PageTransitionEvent)=>{if(e.persisted)check()}
     check()
     window.addEventListener('swan-role-check',check)
+    window.addEventListener('popstate',check)
+    window.addEventListener('hashchange',guard.clearMessage)
     window.addEventListener('focus',check)
     window.addEventListener('pageshow',restored)
     return ()=>{
       guard.dispose()
       if (guardRef.current===guard) guardRef.current=null
       window.removeEventListener('swan-role-check',check)
+      window.removeEventListener('popstate',check)
+      window.removeEventListener('hashchange',guard.clearMessage)
       window.removeEventListener('focus',check)
       window.removeEventListener('pageshow',restored)
     }
   },[])
   return <div className="ops-page">
-    {error ? <main className="ops-gate"><section><p>暂时无法连接账号服务</p><GlassButton onClick={()=>location.reload()}>重试</GlassButton></section></main> :
+    {error ? <main className="ops-gate"><section><p role="alert">{error}</p><GlassButton onClick={()=>void guardRef.current?.retry()}>重试</GlassButton></section></main> :
       user===undefined ? <main className="ops-gate" role="status">正在核对权限…</main> :
-      user&&isStaff(user) ? <Dashboard key={user.id} user={user} demo={demo} exit={()=>setSession(null)}/> :
-        <Gate user={user} enter={setSession} demo={demo}/>}
+      user&&isStaff(user) ? <Dashboard key={version} user={user} demo={demo} denied={denied} recheck={recheck} exit={()=>setSession(null)}/> :
+        <Gate key={version} user={user} enter={setSession} demo={demo} expired={expired}/>}
   </div>
 }

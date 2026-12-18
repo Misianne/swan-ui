@@ -30,9 +30,10 @@ export function actionPlan({ routes, counts }) {
     check(actionMethod === writeMethod(path) && route.methods.includes(actionMethod), 'METHOD')
     const key = keyOf(path, action)
     check(!planned.has(key), 'DUPLICATE')
-    planned.set(key, { path, action, denied:path === '/api/reset' ? 400 : 401 })
+    const denied = path !== '/api/reset' ? 401 : action === 'temporary' ? 410 : 400
+    planned.set(key, { path, action, denied })
   }
-  check(planned.size === 146 && counts.actions === planned.size, 'COUNT')
+  check(planned.size === 148 && counts.actions === planned.size, 'COUNT')
   return planned
 }
 
@@ -43,7 +44,7 @@ export function coverage(plan, denied, passed) {
     check(passed.has(key), 'MISSING_SUCCESS')
     routes.add(path)
   }
-  check(plan.size===146 && denied.size===plan.size && passed.size===plan.size && routes.size===23, 'TOTAL')
+  check(plan.size===148 && denied.size===plan.size && passed.size===plan.size && routes.size===23, 'TOTAL')
   return { denied:denied.size, succeeded:passed.size, routes:routes.size }
 }
 
@@ -57,7 +58,7 @@ export async function verifyActions({ site, owns }) {
   let sequence = 0
   function client() {
     let cookie
-    async function request(path, data, expected = 200) {
+    async function request(path, data, expected = 200, exchange = false) {
       const index = ++sequence
       check(owns(site) === true, 'STOPPED')
       const base = path.split('?')[0]
@@ -86,7 +87,11 @@ export async function verifyActions({ site, owns }) {
       const login = base === '/api/login' || base === '/api/register'
       const logout = base === '/api/logout' || (base === '/api/account' &&
         (data?.action === 'password' || data?.action === 'close'))
-      check(credentials.length === Number((login || logout) && expected === 200), 'COOKIE_' + index)
+      if (exchange) {
+        check(!cookie && base === '/api/login' && expected === 200 &&
+          body?.passwordChangeRequired === true && !body.user && !body.state, 'EXCHANGE_' + index)
+      }
+      check(credentials.length === Number(!exchange && (login || logout) && expected === 200), 'COOKIE_' + index)
       if (credentials.length) {
         const field = credentials[0]
         check(field.startsWith('swan_site_' + port + '=') && /;\s*HttpOnly\b/i.test(field) &&
@@ -155,6 +160,8 @@ export async function verifyActions({ site, owns }) {
       generationActions, accountActions, curationActions, operationsActions]) {
       await run(actors)
     }
+    const { verifyVisibility } = await import('../visibility/site.mjs')
+    await verifyVisibility(actors, site, owns)
   } finally {
     const outcomes=await Promise.allSettled(sessions.map(async account=>{
       if (!account.ended) await account('/api/logout',{})

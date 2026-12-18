@@ -14,6 +14,7 @@ import { copyFor } from './lex'
 import { words } from './words'
 import { categories, feedbackWords } from './feedback-words'
 import { buildFeedbackQuery, createFeedbackDrafts, createFeedbackNavigation, feedbackDraftKey, nextStaffSelectionAfterAction, type FeedbackAction, type FeedbackDraft } from './feedback-selection'
+import { pickFeedbackRecoveryTarget, shouldRestoreFeedbackFocus } from './feedback-focus'
 import './feedback.css'
 
 type Link={id:string;title:string;path:string}
@@ -147,6 +148,8 @@ function FeedbackDesk({locale,account,member,staff,start,initial,drafts}:DeskPro
   const item=staff?picked:initial||''
   const target=useRef<HTMLDivElement>(null)
   const list=useRef<HTMLDivElement>(null)
+  const searchBox=useRef<HTMLDivElement>(null)
+  const pendingFocus=useRef<{nextId?:string;prevId?:string;afterData?:Results}|null>(null)
   const frame=useInboxHeight()
   const base=staff?'/api/admin/feedback':'/api/feedback'
   const listKey=buildFeedbackQuery(start||scope,page,query,'')
@@ -188,16 +191,55 @@ function FeedbackDesk({locale,account,member,staff,start,initial,drafts}:DeskPro
   useLayoutEffect(()=>{
     const pane=target.current
     if(item&&selected?.id===item){
+      pendingFocus.current=null
+      const switched=previous.current!==item
       previous.current=item
-      if(pane&&pane.offsetWidth){
+      if(switched&&pane&&pane.offsetWidth){
         pane.focus({preventScroll:true})
         if(!list.current?.offsetWidth)pane.scrollIntoView({block:'nearest',behavior:'instant'})
       }
-    }else if(!item&&previous.current&&rows){
-      if(!pane?.offsetWidth)list.current?.querySelector<HTMLButtonElement>('[data-id="'+previous.current+'"]')?.focus()
+      return
+    }
+    if(!item&&pendingFocus.current&&data&&data!==pendingFocus.current.afterData){
+      const pending=pendingFocus.current
+      if(typeof document!=='undefined'&&!shouldRestoreFeedbackFocus(document.activeElement,pane,document.body)){
+        pendingFocus.current=null
+        previous.current=''
+        return
+      }
+      const decision=pickFeedbackRecoveryTarget({
+        items:data.items,
+        preferredNextId:pending.nextId,
+        preferredPrevId:pending.prevId,
+        page:data.page,
+        perPage:data.perPage,
+        total:data.total,
+      })
+      if(decision.kind==='clampPage'){
+        if(decision.nextPage!==page)go(decision.nextPage)
+        return
+      }
+      pendingFocus.current=null
+      previous.current=''
+      if(decision.kind==='item'){
+        list.current?.querySelector<HTMLButtonElement>('[data-id="'+decision.id+'"]')?.focus()
+        return
+      }
+      const resetButton=pane?.offsetWidth?pane.querySelector<HTMLElement>('[data-fb-empty-action]'):null
+      const searchInput=searchBox.current?.querySelector<HTMLInputElement>('input')
+      if(resetButton&&resetButton.offsetWidth)resetButton.focus()
+      else if(searchInput&&searchInput.offsetWidth)searchInput.focus()
+      else pane?.focus({preventScroll:true})
+      return
+    }
+    if(!item&&previous.current&&rows){
+      const allowRestore=typeof document==='undefined'||shouldRestoreFeedbackFocus(document.activeElement,pane,document.body)
+      if(allowRestore&&!pane?.offsetWidth){
+        list.current?.querySelector<HTMLButtonElement>('[data-id="'+previous.current+'"]')?.focus()
+      }
       previous.current=''
     }
-  },[item,selected?.id,!!rows])
+  },[item,selected?.id,data,!!rows,page])
   function reset(){
     setSearch('');setQuery('');setScope('all')
     if(staff)location.hash='manage/feedback/all'
@@ -209,6 +251,15 @@ function FeedbackDesk({locale,account,member,staff,start,initial,drafts}:DeskPro
       if(!isCurrent())return
       if(staff&&action!=='follow'&&action!=='close'){
         const {nextPicked,needsRetry}=nextStaffSelectionAfterAction(picked,row.id,action)
+        if(!nextPicked){
+          const currentItems=rows?.items||[]
+          const idx=currentItems.findIndex(r=>r.id===row.id)
+          const nextId=idx>=0?currentItems[idx+1]?.id:undefined
+          const prevId=idx>0?currentItems[idx-1]?.id:undefined
+          const restore=typeof document==='undefined'||shouldRestoreFeedbackFocus(document.activeElement,target.current,document.body)
+          pendingFocus.current=restore?{nextId,prevId,afterData:data}:null
+          if(currentItems.length===1&&page>1)go(page-1)
+        }
         choose(nextPicked)
         if(needsRetry)retry()
         return
@@ -245,7 +296,7 @@ function FeedbackDesk({locale,account,member,staff,start,initial,drafts}:DeskPro
     <section className="fb-layout" aria-label={title}>
       <div className="fb-sidebar">
         <div className="fb-tools">
-          <div className="fb-search" role="search">
+          <div className="fb-search" role="search" ref={searchBox}>
             <GlassInput value={search} onValueChange={searchFor} className="w-full" start={<Icon name="search"/>}
               aria-label={staff?'搜索反馈':t.search} placeholder={t.search} clearLabel={t.clear} autoComplete="off" maxLength={80}
               optics={{shadow:.5,shadowOffset:.68,shadowSoftness:2.5}} onKeyDown={e=>{if(e.key==='Escape')searchFor('')}}/>
@@ -294,8 +345,8 @@ function FeedbackDesk({locale,account,member,staff,start,initial,drafts}:DeskPro
             <span><Icon name={query?'search':staff?'check':'feedback'} size={25}/></span>
             <h3>{emptyTitle}</h3>
             <p>{emptyQueue?'切换筛选条件或查看全部反馈。':filtered?t.tryAgain:staff?'收到新反馈后，对话会出现在这里。':t.welcome}</p>
-            {filtered?<GlassButton size="sm" onClick={reset}>{staff?'查看全部':w.reset}</GlassButton>:
-              !staff&&<GlassButton size="sm" asChild><a href="#feedback-new">{t.new} <Icon name="forward" size={13}/></a></GlassButton>}
+            {filtered?<GlassButton size="sm" data-fb-empty-action="" onClick={reset}>{staff?'查看全部':w.reset}</GlassButton>:
+              !staff&&<GlassButton size="sm" data-fb-empty-action="" asChild><a href="#feedback-new">{t.new} <Icon name="forward" size={13}/></a></GlassButton>}
           </div>}
       </div>
     </section>
@@ -404,6 +455,14 @@ function Conversation({staff,member,locale,row,account,beginAction,reload,drafts
   const [busy,setBusy]=useState(false)
   const [confirm,ask]=useState(false)
   const [error,warn]=useState('')
+  const restoreAfterError=useRef<HTMLElement|null>(null)
+  useLayoutEffect(()=>{
+    if(busy||!restoreAfterError.current)return
+    const targetEl=restoreAfterError.current
+    restoreAfterError.current=null
+    if(typeof document!=='undefined'&&!shouldRestoreFeedbackFocus(document.activeElement,null,document.body))return
+    if(targetEl.isConnected!==false)targetEl.focus({preventScroll:true})
+  },[busy,error])
   const ended=row.status==='closed'
   const other=!!row.handler&&!row.mine
   const until=row.updated+14*86400000
@@ -412,6 +471,8 @@ function Conversation({staff,member,locale,row,account,beginAction,reload,drafts
   const url=staff?'/api/admin/feedback':'/api/feedback'
   const apply=async(action:FeedbackAction)=>{
     if(busy)return
+    const active=typeof document!=='undefined'?document.activeElement:null
+    const originEl=active===input.current?input.current:active&&typeof (active as HTMLElement).focus==='function'?active as HTMLElement:null
     const after=beginAction(action)
     setBusy(true);warn('');ask(false)
     try{
@@ -424,7 +485,7 @@ function Conversation({staff,member,locale,row,account,beginAction,reload,drafts
     }catch(e){
       const issue=e instanceof ApiIssue?e:null
       warn(locale==='zh'&&issue?issue.message:issue?.status===409?t.changed:w.failed)
-      if(issue?.status===403&&staff)window.dispatchEvent(new Event('swan-role-check'))
+      if(originEl)restoreAfterError.current=originEl
     }finally{setBusy(false)}
   }
   const reply=()=>{if(note.trim())void apply(staff?'reply':'follow')}

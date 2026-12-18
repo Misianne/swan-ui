@@ -29,7 +29,7 @@ The fourth command exits after verification. The last command prints `SWAN_SITE_
 | Exercise | Verified | Separate follow-up |
 | --- | --- | --- |
 | [HTTP](../../tools/pilot/site/routes.mjs) | 82 templates and 119 method pairs. 81 GET/HEAD, 36 anonymous empty request denials, read-only MCP and a synthetic sign-out. Also 82 OPTIONS checks and CLI search and files | Actions counted separately. No production replay or writer handoff |
-| [Actions](../../tools/pilot/site/actions.mjs) | 146 distinct actions across 23 paths. Each must pass one success and one denial check | Every role, state, fault, cross-database recovery case and real delivery |
+| [Actions](../../tools/pilot/site/actions.mjs) | 148 distinct actions across 23 paths. Each must pass one success and one denial check | Every role, state, fault, cross-database recovery case and real delivery |
 | [Pages](../../tools/pilot/site/pages.mjs) | GET and HEAD on 14 samples across four families. Prerendered pages, machine-readable files, share metadata and file routing | All content, real browsers and CDN behavior |
 | [Dispatch](../../backend/apps/api/internal/sitebridge/bridge_test.go) | Header and cookie isolation, ranges, redirects, concurrent writes and no replay on broken connections | Real traffic, TLS, production identities and external proxies |
 | [Gallery](../../backend/apps/api/internal/sitegallery/handler_test.go) | Public reviewed fields, ordering, conflicting revisions, compression and revocation before delivery | Production imports, load and service objectives |
@@ -42,12 +42,14 @@ Run `node tools/pilot/migration-map/check.mjs --path /api/popular` to inspect th
 
 `--site` is the interactive site. `--check-site` starts its own temporary fixture and exits after the exercise. It accepts no target address or personal data. The migration report lists these modes separately under `site.tasks` and `site.checkTasks`.
 
-1. The [request plan](../../tools/pilot/site/actions.mjs) identifies actions by path, method and name. 141 member and staff actions return 401 without a session. Five recovery actions return 400 for missing inputs. The separate success cases supply the identity and inputs required by each operation.
+1. The [request plan](../../tools/pilot/site/actions.mjs) identifies actions by path, method and name. 142 member and staff actions return 401 without a session. Five recovery actions return 400 for missing inputs. Completing a temporary reset without a valid grant returns 410. The separate success cases supply the identity and inputs required by each operation.
 2. [Publication](../../tools/pilot/site/publication-actions.mjs) checks drafts, review and withdrawal against the Go gallery, author profile and public details. [Boards](../../tools/pilot/site/board-actions.mjs) exercise access, stale updates and sharing revocation. [Support](../../tools/pilot/site/feedback-actions.mjs) covers ownership and notifications. [Account checks](../../tools/pilot/site/account-actions.mjs) cover recovery, password changes and invalidated sessions.
 3. [Commerce](../../tools/pilot/site/commerce-actions.mjs) uses new demo orders, coupons, refunds and payouts. [Generation](../../tools/pilot/site/generation-actions.mjs) uses fixed local transformations. [Operations](../../tools/pilot/site/operations-actions.mjs) uses simulated mail, disabled SMTP and a fixed in-memory directory. No external email, model calls, directory downloads or payments occur. Neither site mode syncs with external directories.
 4. Each action needs at least one success and one refusal. Those checks cover the stated cases only. Node and SQLite remain the sole business writer. The exercise discards its accounts and works on shutdown and leaves other sites alone.
 
 ## Browser checks
+
+**Temporary login and recovery.** On the disposable site, open `/admin#users`, choose an ordinary synthetic member, then select 安全 → 直接重置密码. After confirmation, open the homepage in another guest profile and use the member name and the temporary password shown once. The member must set a new password, then sign in again. This revokes old sessions, verification codes and recovery credentials. Never log credentials. Only the standalone local demo uses a predictable value. Other environments require owner reauthentication and a fresh random password. It expires after 15 minutes or five failed attempts. Once exchanged, the password change must finish within five minutes and before the original deadline. Restarting the service invalidates outstanding credentials.
 
 Install Python and Playwright with Chromium. The check runs locally and manages its own disposable server. It does not use your manual session.
 
@@ -59,6 +61,8 @@ python -B -X utf8 -u tools/pilot/site/verify-wallet.py
 python -B -X utf8 -u tools/pilot/site/verify-catalog-start.py
 python -B -X utf8 -u tools/pilot/site/verify-hover.py --browser chromium
 python -B -X utf8 -u tools/pilot/site/verify-session.py --browser chromium
+python -B -X utf8 -u tools/pilot/site/verify-recovery.py
+python -B -X utf8 -u tools/pilot/site/verify-temporary.py
 ```
 
 **Catalog startup**　`verify-catalog-start.py` pauses the first idle callback at 390px in dark mode and 1440px in light mode. It drags the sort control, releases a press outside the menu button and opens the menu before drawing resumes. It checks item visibility, Escape, focus and search. Allow two 20-second waits for stalled headers and a stalled response body. Both must offer a retry. The third request restores the list.

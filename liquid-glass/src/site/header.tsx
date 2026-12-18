@@ -1,4 +1,4 @@
-import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { MenuIcon, MoonStarIcon, Sun01Icon, XIcon } from '@hugeicons/core-free-icons'
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react'
@@ -27,6 +27,7 @@ import { UI, inspirationLabel, sitesLabel } from './ui'
 
 import { AccountButton } from './account'
 import { PreferenceContent, PreferenceTriggers, TypographyPanel, useCompactTheme } from './typography-menu'
+import { pickSitesLocaleSwitchState } from './collection/site-return-state'
 import {
   GlassDropdownMenu,
 } from '@/components/liquid-glass/glass-dropdown-menu'
@@ -46,12 +47,22 @@ function sectionFor(path: string): Section {
 
 function LanguageMenu({ locale }: { locale: Locale }) {
   const navigate = useNavigate()
+  const router = useRouter()
   const t = UI[locale].lang
   const narrow = useCompactTheme()
   const [typography, showType] = useState(false)
   function switchTo(next: Locale) {
     try { localStorage.setItem(LOCALE_KEY, next) } catch {}
-    void navigate({ to: '.', params: (old) => ({ ...old, locale: localeParam(next) }), search: true, hash: true, resetScroll: false })
+    const current = router.latestLocation
+    const state = pickSitesLocaleSwitchState(current.pathname, current.search, current.state)
+    void navigate({
+      to: '.',
+      params: (old) => ({ ...old, locale: localeParam(next) }),
+      search: true,
+      hash: true,
+      resetScroll: false,
+      ...(state ? { state } : {}),
+    })
   }
   return (
     <GlassDropdownMenu tempo="quick" onPayloadChange={panel => showType(panel === 'type')}>
@@ -86,7 +97,7 @@ function ThemeToggle({ locale, compact = false }: { locale: Locale; compact?: bo
 
 const item = 'group flex rounded-lg transition-colors duration-100 hover:bg-muted hover:duration-0'
 
-function DocsPanel({ locale }: { locale: Locale }) {
+function DocsPanel({ locale, workspace }: { locale: Locale; workspace: boolean }) {
   const t = UI[locale]
   const start = PAGES.filter((p) => p.group === 'start')
   return (
@@ -95,7 +106,7 @@ function DocsPanel({ locale }: { locale: Locale }) {
         {start.map((p) => (
           <li key={p.slug}>
             <NavigationMenuLink asChild>
-              <DocLink page={p} locale={locale} className={`${item} flex-col gap-1 px-3 py-2.5`}>
+              <DocLink reloadDocument={workspace} page={p} locale={locale} className={`${item} flex-col gap-1 px-3 py-2.5`}>
                 <span className="text-ui leading-none font-medium text-foreground">{p.title[locale]}</span>
                 <span className="text-ui leading-snug text-muted-foreground">{p.description[locale]}</span>
               </DocLink>
@@ -104,7 +115,7 @@ function DocsPanel({ locale }: { locale: Locale }) {
         ))}
         <li>
           <NavigationMenuLink asChild>
-            <Link to="/{-$locale}/changelog" params={{ locale: localeParam(locale) }} activeOptions={exactActive} className={`${item} flex-col gap-1 px-3 py-2.5`}>
+            <Link to="/{-$locale}/changelog" params={{ locale: localeParam(locale) }} activeOptions={exactActive} reloadDocument={workspace} className={`${item} flex-col gap-1 px-3 py-2.5`}>
               <span className="text-ui leading-none font-medium text-foreground">{t.changelog.title}</span>
               <span className="text-ui leading-snug text-muted-foreground">{t.changelog.description}</span>
             </Link>
@@ -129,7 +140,7 @@ function DocsPanel({ locale }: { locale: Locale }) {
 /** Where the highlight sits; null until the pointer or focus first reaches the dock. */
 type Hl = { x: number; w: number; instant: boolean }
 
-function Dock({ locale, section }: { locale: Locale; section: Section }) {
+export function Dock({ locale, section, workspace = false }: { locale: Locale; section: Section; workspace?: boolean }) {
   const t = UI[locale].nav
   const p = { locale: localeParam(locale) }
   const [value, setValue] = useState('')
@@ -171,7 +182,7 @@ function Dock({ locale, section }: { locale: Locale; section: Section }) {
         {label}
       </NavigationMenuTrigger>
       <NavigationMenuContent>
-        <DocsPanel locale={locale} />
+        <DocsPanel locale={locale} workspace={workspace} />
       </NavigationMenuContent>
     </NavigationMenuItem>
   )
@@ -208,28 +219,28 @@ function Dock({ locale, section }: { locale: Locale; section: Section }) {
         {trigger('docs', t.docs)}
         <NavigationMenuItem>
           <NavigationMenuLink asChild>
-            <Link to="/{-$locale}/components" params={p} activeOptions={exactActive} {...follow} aria-current={section === 'components' ? 'true' : undefined} className={cn(navigationMenuTriggerStyle(), section === 'components' && 'font-medium text-foreground')}>
+            <Link to="/{-$locale}/components" params={p} activeOptions={exactActive} reloadDocument={workspace} {...follow} aria-current={section === 'components' ? 'true' : undefined} className={cn(navigationMenuTriggerStyle(), section === 'components' && 'font-medium text-foreground')}>
               {t.components}
             </Link>
           </NavigationMenuLink>
         </NavigationMenuItem>
         <NavigationMenuItem>
           <NavigationMenuLink asChild>
-            <Link to="/{-$locale}/sites" params={p} activeOptions={exactActive} {...follow} aria-current={section === 'sites' ? 'true' : undefined} className={cn(navigationMenuTriggerStyle(), section === 'sites' && 'font-medium text-foreground')}>
+            <Link to="/{-$locale}/sites" params={p} activeOptions={exactActive} reloadDocument={workspace} {...follow} aria-current={section === 'sites' ? 'true' : undefined} className={cn(navigationMenuTriggerStyle(), section === 'sites' && 'font-medium text-foreground')}>
               {sitesLabel[locale]}
             </Link>
           </NavigationMenuLink>
         </NavigationMenuItem>
         <NavigationMenuItem>
           <NavigationMenuLink asChild>
-            <Link to="/{-$locale}/inspiration" params={p} activeOptions={exactActive} {...follow} aria-current={section === 'inspiration' ? 'true' : undefined} className={cn(navigationMenuTriggerStyle(), section === 'inspiration' && 'font-medium text-foreground')}>
+            <Link to="/{-$locale}/inspiration" params={p} activeOptions={exactActive} reloadDocument={workspace} {...follow} aria-current={section === 'inspiration' ? 'true' : undefined} className={cn(navigationMenuTriggerStyle(), section === 'inspiration' && 'font-medium text-foreground')}>
               {inspirationLabel[locale]}
             </Link>
           </NavigationMenuLink>
         </NavigationMenuItem>
         <NavigationMenuItem>
           <NavigationMenuLink asChild>
-            <Link to="/{-$locale}/community" params={p} activeOptions={exactActive} {...follow} aria-current={section === 'community' ? 'true' : undefined} className={cn(navigationMenuTriggerStyle(), section === 'community' && 'font-medium text-foreground')}>
+            <Link to="/{-$locale}/community" params={p} activeOptions={exactActive} reloadDocument={workspace} {...follow} aria-current={section === 'community' ? 'true' : undefined} className={cn(navigationMenuTriggerStyle(), section === 'community' && 'font-medium text-foreground')}>
               {communityName[locale]}
             </Link>
           </NavigationMenuLink>
@@ -239,7 +250,7 @@ function Dock({ locale, section }: { locale: Locale; section: Section }) {
             <Link
               to="/{-$locale}/docs/$slug"
               params={{ ...p, slug: 'ai' }}
-              activeOptions={exactActive}
+              activeOptions={exactActive} reloadDocument={workspace}
               {...follow}
               aria-current={section === 'ai' ? 'true' : undefined}
               className={cn(navigationMenuTriggerStyle(), section === 'ai' && 'font-medium text-foreground')}
@@ -257,7 +268,7 @@ function Dock({ locale, section }: { locale: Locale; section: Section }) {
 
 /** The phone menu: a full-screen sheet whose top row repeats the header, so only the menu
  * icon turns into a close icon. Rails run its full height, like the page's. */
-function MobileMenu({ locale, section }: { locale: Locale; section: Section }) {
+export function MobileMenu({ locale, section, workspace = false }: { locale: Locale; section: Section; workspace?: boolean }) {
   const { hidden } = usePublication()
   const t = UI[locale]
   const [open, setOpen] = useState(false)
@@ -310,7 +321,7 @@ function MobileMenu({ locale, section }: { locale: Locale; section: Section }) {
           <div className={`${column} flex h-16 items-center gap-1 px-2 min-[370px]:px-4 sm:gap-5 sm:px-6`}>
             <Rivets at={['bl', 'br']} />
             {close(
-              <Link to="/{-$locale}" params={p} activeOptions={exactActive} aria-label={brand(locale)} className="flex items-center text-foreground">
+              <Link to="/{-$locale}" params={p} activeOptions={exactActive} reloadDocument={workspace} aria-label={brand(locale)} className="flex items-center text-foreground">
                 <Wordmark locale={locale} />
               </Link>,
             )}
@@ -329,27 +340,27 @@ function MobileMenu({ locale, section }: { locale: Locale; section: Section }) {
           <nav aria-label={t.nav.primary} className="flex flex-col gap-7">
             <div className="flex flex-col">
               {close(
-                <Link to="/{-$locale}/components" params={p} activeOptions={exactActive} aria-current={section === 'components' ? 'true' : undefined} className={cn(row, section === 'components' && 'bg-muted font-medium')}>
+                <Link to="/{-$locale}/components" params={p} activeOptions={exactActive} reloadDocument={workspace} aria-current={section === 'components' ? 'true' : undefined} className={cn(row, section === 'components' && 'bg-muted font-medium')}>
                   {t.nav.components}
                 </Link>,
               )}
               {close(
-                <Link to="/{-$locale}/sites" params={p} activeOptions={exactActive} aria-current={section === 'sites' ? 'true' : undefined} className={cn(row, section === 'sites' && 'bg-muted font-medium')}>
+                <Link to="/{-$locale}/sites" params={p} activeOptions={exactActive} reloadDocument={workspace} aria-current={section === 'sites' ? 'true' : undefined} className={cn(row, section === 'sites' && 'bg-muted font-medium')}>
                   {sitesLabel[locale]}
                 </Link>,
               )}
               {close(
-                <Link to="/{-$locale}/inspiration" params={p} activeOptions={exactActive} aria-current={section === 'inspiration' ? 'true' : undefined} className={cn(row, section === 'inspiration' && 'bg-muted font-medium')}>
+                <Link to="/{-$locale}/inspiration" params={p} activeOptions={exactActive} reloadDocument={workspace} aria-current={section === 'inspiration' ? 'true' : undefined} className={cn(row, section === 'inspiration' && 'bg-muted font-medium')}>
                   {inspirationLabel[locale]}
                 </Link>,
               )}
               {close(
-                <Link to="/{-$locale}/community" params={p} activeOptions={exactActive} aria-current={section === 'community' ? 'true' : undefined} className={cn(row, section === 'community' && 'bg-muted font-medium')}>
+                <Link to="/{-$locale}/community" params={p} activeOptions={exactActive} reloadDocument={workspace} aria-current={section === 'community' ? 'true' : undefined} className={cn(row, section === 'community' && 'bg-muted font-medium')}>
                   {communityName[locale]}
                 </Link>,
               )}
               {close(
-                <Link to="/{-$locale}/docs/$slug" params={{ ...p, slug: 'ai' }} activeOptions={exactActive} aria-current={section === 'ai' ? 'true' : undefined} className={cn(row, section === 'ai' && 'bg-muted font-medium')}>
+                <Link to="/{-$locale}/docs/$slug" params={{ ...p, slug: 'ai' }} activeOptions={exactActive} reloadDocument={workspace} aria-current={section === 'ai' ? 'true' : undefined} className={cn(row, section === 'ai' && 'bg-muted font-medium')}>
                   {t.nav.ai}
                 </Link>,
               )}
@@ -359,14 +370,14 @@ function MobileMenu({ locale, section }: { locale: Locale; section: Section }) {
               <p className={group}>{t.nav.docs}</p>
               {PAGES.filter((x) => x.group === 'start' && x.slug !== 'ai').map((x) =>
                 close(
-                  <DocLink page={x} locale={locale} className={row}>
+                  <DocLink reloadDocument={workspace} page={x} locale={locale} className={row}>
                     {x.title[locale]}
                   </DocLink>,
                   x.slug,
                 ),
               )}
               {close(
-                <Link to="/{-$locale}/changelog" params={p} activeOptions={exactActive} className={row}>
+                <Link to="/{-$locale}/changelog" params={p} activeOptions={exactActive} reloadDocument={workspace} className={row}>
                   {t.changelog.title}
                 </Link>,
               )}
@@ -375,7 +386,7 @@ function MobileMenu({ locale, section }: { locale: Locale; section: Section }) {
               <p className={group}>{t.nav.components}</p>
               {CATALOG.filter(x => !hidden.has(x.slug)).map((x) =>
                 close(
-                  <DocLink page={x} locale={locale} className={row}>
+                  <DocLink reloadDocument={workspace} page={x} locale={locale} className={row}>
                     {x.title[locale]}
                   </DocLink>,
                   x.slug,

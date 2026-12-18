@@ -74,4 +74,11 @@
 .fe-layout .sw-caption h3{font-size:15px}
 .fe-layout[data-phone]{max-width:390px;max-height:56dvh;overflow:auto;overscroll-behavior:contain}
 .fe-layout[data-phone] .sw-grid{grid-template-columns:minmax(0,1fr)}
+.fe-readonly-view{display:grid;gap:18px;margin-top:12px}
+.fe-readonly-view .fe-devices{margin-bottom:0}
+.fe-readonly-view .fe-devices>span{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fe-readonly-view .ed-sample{padding:clamp(21px,2.6vw,38px);border-radius:14px;background:var(--ops-bg);overflow-wrap:anywhere}
+.fe-readonly-view .ed-sample h3{font-size:clamp(20px,1.6vw,26px);font-weight:650;letter-spacing:-.035em;margin:13px 0 8px;padding:0}
+.fe-readonly-view .ed-sample p{max-width:44em}
+.fe-readonly-list h4{font-size:14px;font-weight:620;margin:0 0 8px}
 @media(max-width:740px){.fe-layout{padding:18px 12px;max-width:460px}.fe-layout .sw-grid{grid-template-columns:minmax(0,1fr)}.fe-devices>*:nth-child(2){display:none}.fe-starters small{width:100%}.fe-submit{gap:9px}}

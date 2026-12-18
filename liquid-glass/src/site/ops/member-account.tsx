@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Crown02Icon, Shield01Icon, Copy01Icon, UserGroupIcon, Clock01Icon, Layers01Icon } from '@hugeicons/core-free-icons'
 import { GlassButton, GlassTabs } from '@/components/liquid-glass'
@@ -30,8 +30,11 @@ export type User = {
 export type AccountCounts = {total:number; pro:number; soon:number; credit:number; pending:number}
 export type Panel = 'overview' | 'wallet' | 'security'
 type Action = 'send' | 'signOut' | 'authorize' | 'cancel'
+type Mode = Action | 'temporary'
+type Temporary = { password:string; expiresAt:number }
 type Detail = Omit<User, 'balance' | 'pending' | 'hold' | 'spent'> & {
   demo: boolean
+  canIssueTemporary: boolean
   now: number
   plans: {duration:number; paid:number; ends:number; returned:number|null; state:string}[]
   funds: null | {gross:number; earned:number; sold:number; available:number; hold:number; settled:number; pending:number; spent:number; returned:number}
@@ -71,7 +74,7 @@ export const AccountScopes = memo(function AccountScopes({counts, plan, wallet, 
   const current=filters.find(item=>item.pass===plan&&item.cash===wallet)
   return <div className="ma-scopes">
     {demo?<div className="ma-track">
-      <GlassTabs size="md" aria-label="按当前关键词、角色与账号状态快速筛选" value={current?.key??null}
+      <GlassTabs size="sm" aria-label="按当前关键词、角色与账号状态快速筛选" value={current?.key??null}
         options={filters.map(({key,icon,name,n})=>({
           value:key,icon:<HugeiconsIcon icon={icon} size={16} aria-hidden/>,
           label:<span data-scope={key}>{name} <b>{count.format(n)}</b></span>,
@@ -152,14 +155,130 @@ function Wallet({data:d}:{data:Detail}) {
     </section>}
   </>
 }
+const memberPath='/api/admin/member'
+const lifetime=15*60*1000
+const expiryTime=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium',hourCycle:'h23'})
+
+// The server also checks staff assignments and pending account deletion.
+function canReset(d:Detail, account:string) {
+  return d.canIssueTemporary===true && d.role==='user' && d.self===false && d.disabled===false && d.id!==account
+}
+
+function resetError(error:unknown) {
+  // Only relay known diagnostics. A raw proxy or API error could echo submitted fields.
+  switch(error instanceof Error?error.message:'') {
+    case '当前密码不正确。':return '站长当前密码不正确，请重新核验。'
+    case '仅可为正常使用中的普通用户重置密码。':
+    case '不能处理本站站长或已停用的账号。':
+    case '账号状态已更新，请重新打开详情。':return '账号状态已更新，请刷新详情。'
+    case '临时验证请求较多，请稍后重试。':
+    case '操作过于频繁，请稍后再试。':
+    case '请求过于频繁，请稍后再试。':return '重置请求过于频繁，请稍后再试。'
+    default:return '未能确认重置结果，请刷新详情后再试。'
+  }
+}
+
+function TemporaryReset({data:d, account, busy, lock, update, done, issue}:{
+  data:Detail; account:string; busy:boolean; lock:(value:boolean)=>void; update:(row:Detail)=>void
+  done:(message?:string)=>void; issue:(message:string)=>void
+}) {
+  // The one-time response belongs to this step, never to the reusable member record.
+  const [result,show]=useState<Temporary & {until:number}>()
+  const [feedback,say]=useState('')
+  const pending=useRef(false)
+  const heading=useRef<HTMLHeadingElement>(null)
+  const demo=d.demo===true
+  useEffect(()=>{
+    function leave(){pending.current=false;lock(false);done()}
+    window.addEventListener('pagehide',leave)
+    return ()=>{pending.current=false;window.removeEventListener('pagehide',leave)}
+  },[lock,done])
+  useEffect(()=>{
+    heading.current?.focus()
+    if(!result)return
+    const expire=()=>done('临时密码已过期并清除。')
+    const check=()=>{if(Date.now()>=result.until)expire()}
+    const timer=window.setTimeout(expire,Math.max(0,result.until-Date.now()))
+    document.addEventListener('visibilitychange',check)
+    return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',check)}
+  },[result,done])
+  async function submit(e:FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if(busy||pending.current||result||!canReset(d,account))return
+    const fields=new FormData(e.currentTarget)
+    const reason=fields.get('reason')
+    const proof=fields.get('currentPassword')
+    if((reason!=='support'&&reason!=='compromise')||!fields.has('identity')||!fields.has('impact')||
+      (!demo&&(typeof proof!=='string'||!proof)))return
+    e.currentTarget.reset()
+    pending.current=true
+    issue('');lock(true)
+    const started=Date.now()
+    try {
+      const {temporary,...fresh}=await request<Detail & {temporary:Temporary}>(memberPath,{
+        action:'temporary',id:d.id,revision:d.revision,confirmed:true,reason,...(!demo&&{currentPassword:proof}),
+      },account)
+      if(!pending.current)return
+      // Use the server's clock for the validity window and include time spent in transit.
+      const ttl=temporary?.expiresAt-fresh.now
+      if(fresh.id!==d.id||fresh.demo!==d.demo||!canReset(fresh,account)||
+        !fresh.revision||fresh.revision===d.revision||!fresh.recovery||!fresh.membership||
+        'error' in fresh||('ok' in fresh&&fresh.ok===false)||
+        typeof temporary?.password!=='string'||!temporary.password.trim()||
+        !Number.isSafeInteger(temporary.expiresAt)||!Number.isSafeInteger(fresh.now)||
+        ttl>lifetime||started+ttl<=Date.now())throw new Error()
+      update(fresh)
+      show({password:temporary.password,expiresAt:temporary.expiresAt,until:started+ttl})
+    }catch(e){
+      if(pending.current)issue(resetError(e))
+    }finally{
+      if(pending.current){pending.current=false;lock(false)}
+    }
+  }
+  if(!result)return <form className="ma-verify ma-temporary" onSubmit={submit}>
+    <h4 ref={heading} tabIndex={-1}>直接重置密码</h4>
+    <p>{demo?'独立演示使用固定临时密码。':'本次会随机生成临时密码。'}有效期 15 分钟，用户首次登录须先设置新密码。</p>
+    <fieldset className="ma-reason" disabled={busy}>
+      <legend>重置原因</legend>
+      <label><input type="radio" name="reason" required value="support"/>本人申请找回</label>
+      <label><input type="radio" name="reason" required value="compromise"/>疑似账号被盗</label>
+    </fieldset>
+    <label><input type="checkbox" name="identity" required disabled={busy}/>我已通过独立渠道核实用户身份</label>
+    <label><input type="checkbox" name="impact" required disabled={busy}/>我确认所有设备将立即退出，原密码、验证码、恢复码及恢复授权同时失效</label>
+    {!demo&&<GlassInput required name="currentPassword" autoComplete="current-password" type="password"
+      aria-label="站长当前密码" placeholder="站长当前密码" className="ma-secondary w-full" material="tinted" clearable={false} maxLength={128} disabled={busy}/>}
+    <div>
+      <button type="button" className="ma-text-action ma-back" disabled={busy} onClick={()=>done()}>取消</button>
+      <GlassButton size="sm" type="submit" material="tinted" className="ma-apply" disabled={busy}>{busy?'正在重置…':'确认重置密码'}</GlassButton>
+    </div>
+  </form>
+  async function copyPassword() {
+    if(!result||Date.now()>=result.until){done('临时密码已过期并清除。');return}
+    try{await navigator.clipboard.writeText(result.password);say('已复制，请在安全交付后清空剪贴板。')}
+    catch{say('无法访问剪贴板，请手动选中临时密码复制。')}
+  }
+  return <section className="ma-verify ma-temporary">
+    <h4 ref={heading} tabIndex={-1}>{demo?'演示临时密码':'临时密码'}已生成</h4>
+    <p>仅显示这一次。请通过安全渠道交给本人，离开此页后无法再次查看。</p>
+    <code dir="ltr" translate="no">{result.password}</code>
+    <p>仅限使用一次，15 分钟内有效。<br/>北京时间 {expiryTime.format(result.expiresAt)} 到期。</p>
+    <p>用户在登录页输入临时密码后，须在 5 分钟内且不晚于到期时间设置新密码，再重新登录。</p>
+    {feedback&&<p role="status">{feedback}</p>}
+    <div>
+      <GlassButton size="sm" type="button" material="tinted" className="ma-secondary" onClick={copyPassword}><HugeiconsIcon icon={Copy01Icon} size={15} aria-hidden/>复制临时密码</GlassButton>
+      <GlassButton size="sm" type="button" material="tinted" className="ma-apply" onClick={()=>done('已从本页清除临时密码。')}>已保存，清除显示</GlassButton>
+    </div>
+  </section>
+}
+
 const operations:Record<Action,{label:string; text:string; ok:string}>={
   send:{label:'发送重置验证码',text:'仅发送到用户已验证的邮箱。用户完成重置后，所有设备需重新登录。',ok:'重置验证码已发往绑定邮箱。'},
   authorize:{label:'批准恢复码验证',text:'请先通过独立渠道核验本人身份。用户须在 15 分钟内使用此前自行保管的恢复码，新密码仅由本人设置。',ok:'已开放验证，用户可从登录页选择恢复码找回。'},
   cancel:{label:'撤回验证',text:'本次授权将立即失效。用户保管的恢复码仍可在下次核验后使用。',ok:'已撤回本次授权。'},
   signOut:{label:'退出所有设备',text:'结束登录会话并撤销未用的验证码与当前恢复授权。下次访问需要重新登录。',ok:'所有设备均已退出。'},
 }
-function Security({data:d, busy, action, choose, perform}:{
-  data:Detail; busy:boolean; action:Action|null; choose:(key:Action|null)=>void
+function Security({data:d, busy, action, choose, perform, direct}:{
+  data:Detail; busy:boolean; action:Action|null; choose:(key:Mode|null)=>void; direct:boolean
   perform:(key:Action, proof:string)=>void
 }) {
   const {recovery:r} = d
@@ -180,7 +299,7 @@ function Security({data:d, busy, action, choose, perform}:{
         {!d.demo&&<GlassInput required name="currentPassword" autoComplete="current-password" type="password"
           aria-label="站长当前密码" placeholder="站长当前密码" maxLength={128} disabled={busy}/>}
       </>}
-      <div><GlassButton size="sm" type="button" disabled={busy} onClick={()=>choose(null)}>取消</GlassButton>
+      <div><button type="button" className="ma-text-action ma-back" disabled={busy} onClick={()=>choose(null)}>取消</button>
         <GlassButton size="sm" type="submit" material="tinted" disabled={busy} className="ma-apply">{busy?'正在处理…':'确认'+op.label}</GlassButton>
       </div>
     </form>
@@ -194,36 +313,56 @@ function Security({data:d, busy, action, choose, perform}:{
     </dl>
     {blocked ? <p>{d.disabled?'请先启用账号。':'请在个人中心管理自己的账号安全。'}</p> :
       <section className="ma-security">
-        <h4>重置密码</h4>
-        <p>{r.delivery ? d.demo?'验证码发往该用户的演示收件箱，站长不可见。':'优先使用绑定邮箱，站长无法查看验证码和密码。':
-          d.verified?'站点邮件服务尚未启用，请先检查发件设置。':'没有已验证邮箱。仅可使用事先保存的恢复码，并独立核验身份。'}</p>
-        {r.delivery&&<GlassButton size="sm" className="ma-apply" material="tinted" onClick={()=>choose('send')}>{operations.send.label}</GlassButton>}
-        {r.expiry&&<GlassButton size="sm" onClick={()=>choose(r.authorized?'cancel':'authorize')}>{r.authorized?operations.cancel.label:operations.authorize.label}</GlassButton>}
-        {!r.expiry&&!r.delivery&&<small>请用户在已登录的设备上绑定邮箱或生成恢复码。没有验证凭据时无法重置。</small>}
-        {d.sessions>0&&<GlassButton size="sm" className="ma-end" onClick={()=>choose('signOut')}>{operations.signOut.label}</GlassButton>}
+        <header><h4>重置密码</h4>
+          {direct&&<GlassButton size="sm" material="tinted" className="ma-apply" onClick={()=>choose('temporary')}>直接重置密码</GlassButton>}
+        </header>
+        {direct&&<p>先核实本人身份，再签发临时密码。用户下次登录须设置新密码。</p>}
+        {(r.delivery||!!r.expiry)&&<div className="ma-alternatives">
+          {r.delivery&&<button type="button" className="ma-text-action" onClick={()=>choose('send')}>{operations.send.label}</button>}
+          {!!r.expiry&&<button type="button" className="ma-text-action" onClick={()=>choose(r.authorized?'cancel':'authorize')}>{r.authorized?operations.cancel.label:operations.authorize.label}</button>}
+        </div>}
+        {!r.delivery&&d.verified&&<small>站点邮件服务尚未启用，请检查发件设置。</small>}
+        {!direct&&!r.expiry&&!r.delivery&&<small>请用户在已登录的设备上绑定邮箱或生成恢复码。</small>}
+        {d.sessions>0&&<div className="ma-device-action">
+          <span>设备管理</span>
+          <button type="button" className="ma-text-action ma-end" onClick={()=>choose('signOut')}>{operations.signOut.label}</button>
+        </div>}
       </section>
     }
   </>
 }
-export function MemberAccount({item, account, avatar, start, close, focus}:DialogProps) {
+export function MemberAccount(props:DialogProps) {
+  return <MemberDialog key={JSON.stringify([props.account,props.item.id])} {...props}/>
+}
+function MemberDialog({item, account, avatar, start, close, focus}:DialogProps) {
   const [open,toggle]=useState(true)
   const [panel,tab]=useState<Panel>(start)
   const [data,update]=useState<Detail>()
   const [alert,issue]=useState('')
   const [message,notify]=useState('')
   const [busy,lock]=useState(false)
-  const [action,choose]=useState<Action|null>(null)
+  const [action,choose]=useState<Mode|null>(null)
   const [reload,refresh]=useState(0)
   const body=useRef<HTMLDivElement>(null)
-  const path='/api/admin/member'
+  const read=useRef(0)
+  const done=useCallback((text='')=>{choose(null);notify(text);issue('')},[])
   useEffect(()=>{
-    let live=true
-    request<Detail>(path+'?id='+encodeURIComponent(item.id))
-      .then(row=>{if(live)update(row)})
-      .catch(e=>{if(live)issue(e instanceof Error?e.message:'读取失败。')})
-    return ()=>{live=false}
+    const token=++read.current
+    request<Detail>(memberPath+'?id='+encodeURIComponent(item.id))
+      .then(row=>{
+        if(read.current!==token)return
+        if(row.id!==item.id||'temporary' in row)throw new Error('请重新打开用户详情。')
+        update(row)
+      })
+      .catch(e=>{if(read.current===token)issue(e instanceof Error?e.message:'读取失败。')})
+    return ()=>{read.current++}
   },[item.id,reload])
   useEffect(()=>{body.current?.scrollTo(0,0)},[panel,action])
+  useEffect(()=>{
+    if(action!=='temporary'||!alert)return
+    body.current?.scrollTo(0,0)
+    body.current?.querySelector<HTMLElement>('[role=alert]')?.focus({preventScroll:true})
+  },[action,alert])
   useEffect(()=>{
     if(!data||action||busy||!open)return
     const moments=[data.recovery.expiry,data.recovery.authorized,data.membership.ends]
@@ -242,8 +381,9 @@ export function MemberAccount({item, account, avatar, start, close, focus}:Dialo
     if(!data||busy)return
     issue(''); notify(''); lock(true)
     try {
-      const fresh=await request<Detail>(path,{action:key,id:item.id,revision:data.revision,
+      const fresh=await request<Detail>(memberPath,{action:key,id:item.id,revision:data.revision,
         ...(key==='authorize'&&{confirmed:true,...(!data.demo&&{currentPassword:proof})})},account)
+      if(fresh.id!==item.id||'temporary' in fresh)throw new Error('请重新打开用户详情。')
       update(fresh)
       choose(null)
       notify(key==='send'&&fresh.demo?'已送至用户的演示收件箱。':operations[key].ok)
@@ -252,7 +392,8 @@ export function MemberAccount({item, account, avatar, start, close, focus}:Dialo
     }finally{lock(false)}
   }
   const record=data??item
-  return <GlassDialog open={open} onOpenChange={next=>{if(!busy)toggle(next)}} onOpenChangeComplete={v=>{if(!v)close()}}>
+  const direct=!!data&&canReset(data,account)
+  return <GlassDialog open={open} onOpenChange={next=>{if(!busy){if(!next)choose(null);toggle(next)}}} onOpenChangeComplete={v=>{if(!v)close()}}>
     <GlassDialogContent className="ops-grid-user ma-card" tint={0.96} blur={16} finalFocus={focus}>
       <div className="ma-head">
         {avatar}
@@ -265,11 +406,15 @@ export function MemberAccount({item, account, avatar, start, close, focus}:Dialo
             onValueChange={next=>{if(!busy){tab(next as Panel);choose(null);notify('');if(data)issue('')}}}/>
           <small>北京时间</small>
         </div>
-        {alert&&<p role="alert">{alert} <GlassButton size="sm" disabled={busy} onClick={()=>{issue('');choose(null);update(undefined);refresh(i=>i+1)}}>刷新详情</GlassButton></p>}
+        {alert&&<p role="alert" tabIndex={-1}>{alert} <GlassButton size="sm" disabled={busy} material="tinted" className="ma-secondary"
+          onClick={()=>{issue('');choose(null);update(undefined);refresh(i=>i+1)}}>刷新详情</GlassButton></p>}
         {message&&<p role="status">{message}</p>}
         {!data ? !alert&&<p>读取中…</p> : panel==='overview'?<Overview data={data} copy={copy}/> :
           panel==='wallet'?<Wallet data={data}/> :
-          <Security data={data} action={action} busy={busy} choose={next=>{choose(next);notify('');issue('')}} perform={perform}/>}
+          action==='temporary'&&direct?<TemporaryReset data={data} account={account} busy={busy} lock={lock}
+            update={update} done={done} issue={issue}/>:
+          <Security data={data} action={action==='temporary'?null:action} direct={direct} busy={busy}
+            choose={next=>{if(next)read.current++;choose(next);notify('');issue('')}} perform={perform}/>}
       </div>
     </GlassDialogContent>
   </GlassDialog>

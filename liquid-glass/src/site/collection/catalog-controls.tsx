@@ -7,6 +7,7 @@ import { labels } from './labels'
 import { siteWords } from './site-words'
 
 const compactFilters = typeof window === 'undefined' ? null : window.matchMedia('(max-width: 900px)')
+const jumpOptics = { shadow: .62, shadowOffset: .7, shadowSoftness: 2 }
 
 function watchFilters(onChange: () => void) {
   compactFilters?.addEventListener('change', onChange)
@@ -56,7 +57,7 @@ function PageJump({ page, pages, label, go }: PageProps) {
     if (Number.isSafeInteger(value) && value > 0 && value !== page) go(Math.min(value, pages))
   }
   return <form className="sw-jump" onSubmit={event => { event.preventDefault(); submit() }}>
-    <GlassInput name="page" size="sm" clearable={false} material="tinted" className="w-28 bg-surface text-foreground" inputClassName="text-center"
+    <GlassInput name="page" size="sm" clearable={false} material="tinted" optics={jumpOptics} className="w-28 bg-surface text-foreground" inputClassName="text-center"
       aria-label={label} inputMode="numeric" enterKeyHint="go" autoComplete="off" maxLength={String(pages).length}
       value={draft} onValueChange={setDraft} end={'/ ' + pages} onFocus={event => event.target.select()}
       onKeyDown={event => {

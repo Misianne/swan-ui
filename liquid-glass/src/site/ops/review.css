@@ -1,5 +1,5 @@
 .or-tabs{display:flex;align-items:center;overflow:auto;margin:-6px -4px 16px;padding:6px 4px}
-.or-tabs small{font-size:11px;font-weight:520;margin-left:6px;opacity:.8}
+.or-tabs small{font-size:11px;font-weight:520;margin-left:6px;opacity:.9}
 .or-decision [data-confirm=true]{color:var(--ops-accent)}
 .or-decision [data-confirm=true][data-caution=true]{color:var(--kind-removed)}
 .or-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--ops-gap)}

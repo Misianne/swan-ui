@@ -78,9 +78,14 @@
 @media (prefers-reduced-motion: reduce) {
   .sw-visual-change[aria-busy=true] img { animation: none }
 }
+@media (min-width: 901px) and (pointer: fine) {
+  /* Keep missing sources aligned with the radio rows, including their gap. */
+  .sw-filter-panel .sw-facet [role=radio] { min-height: 32px; padding-block: 5px }
+  .sw-filter-panel .sw-missing-source { min-height: calc(32px + .25rem) }
+}
 @media (max-width: 640px), (pointer: coarse) {
   .sw-search-terms [role=option], .sw-search-forget { min-height: 42px }
   .sw-search-menu { max-height: min(42dvh, 300px) }
-  .sw-search-tools button { min-height: 36px }
+  .sw-search-tools button, .sw-pages button, .sw-jump [data-glass-host] { min-height: 36px }
   .sw-visual .sw-visual-clear { min-width: 34px }
 }

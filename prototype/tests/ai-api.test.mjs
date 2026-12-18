@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { request } from 'node:http'
 import { createSwanServer } from '../server.mjs'
@@ -87,4 +88,47 @@ test('Public AI tools show imported content only when the source is explicitly e
   assert.equal((await stats(''))['21st'],0)
   assert.equal((await stats('21st'))['21st'],1)
   assert.equal((await stats('21st')).motionsites,0)
+})
+
+test('an opt-in manifest pins exact files and metadata without changing ordinary or lazy reads', async () => {
+  const id = 'ms-' + '3'.repeat(20)
+  const sample = { id, title: 'Synthetic', category: 'Synthetic', html: true }
+  const prompt = 'Synthetic text'
+  let html = '<main>合成甲</main>', reads = 0, visible = true
+  const hash = text => createHash('sha256').update(text).digest('hex')
+  const motion = {
+    index: () => JSON.stringify([sample]), get: () => ({ ...sample, prompt }),
+    html: () => { reads++; return html },
+  }
+  const handler = createAI({ library: { index: () => '[]' }, motion,
+    publication: { revision: () => 1, visible: () => visible } })
+  const profile = { accept: 'application/json; profile="urn:swan-ui:source-manifest:1"' }
+  async function read(path, headers = {}) {
+    const result = {}
+    const res = { setHeader() {}, writeHead(status, fields) { Object.assign(result, { status, fields }) },
+      end(content) { result.content = content } }
+    const check = (ok, _, status) => { if (!ok) throw Object.assign(new Error('Rejected'), { status }) }
+    const url = '/api/ai/' + path
+    await handler({ method: 'GET', url, headers }, res, url.split('?')[0], 'https://example.invalid',
+      check, (_, body) => { result.body = body })
+    return result
+  }
+  const item = 'item?id=' + id + '&limit=1'
+  const file = 'file?id=' + id + '&file=index.html'
+  const plain = (await read(item)).body
+  assert.equal(reads, 0)
+  const { fileSha256, manifestSha256, ...rest } = (await read(item, profile)).body
+  assert.deepEqual(rest, plain)
+  assert.deepEqual(fileSha256, [hash(prompt), hash(html)])
+  assert.match(manifestSha256, /^[a-f0-9]{64}$/)
+  assert.equal(reads, 1)
+  const match = { 'if-match': '"' + fileSha256[1] + '"' }
+  assert.ok((await read(file, match)).content === html)
+  html = '<main>合成乙</main>'
+  await assert.rejects(read(file, match), { status: 412 })
+  assert.notEqual((await read(item, profile)).body.manifestSha256, manifestSha256)
+  assert.ok((await read(file)).content === html)
+  visible = false
+  await assert.rejects(read(file, match), { status: 404 })
+  await assert.rejects(read(item, profile), { status: 404 })
 })

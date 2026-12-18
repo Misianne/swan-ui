@@ -78,19 +78,19 @@ export function localizedPath(path: string, locale: Locale): string {
   return locale === DEFAULT_LOCALE ? clean || '/' : `/${locale}${clean}`
 }
 
-/** og:url and og:locale of one locale-less path; the rest of the share card is set once in __root. */
-export function shareMeta(path: string, locale: Locale) {
+/** og:url and og:locale of one locale-less path. */
+export function shareMeta(path: string, locale: Locale, origin = SWAN_ORIGIN) {
   return [
-    { property: 'og:url', content: SWAN_ORIGIN + localizedPath(path, locale) },
+    { property: 'og:url', content: origin + localizedPath(path, locale) },
     { property: 'og:locale', content: { zh: 'zh_CN', ko: 'ko_KR', ja: 'ja_JP', tr: 'tr_TR', en: 'en_US' }[locale] },
   ]
 }
 
 /** canonical + hreflang alternates for one locale-less path. */
-export function alternateLinks(path: string, locale: Locale) {
+export function alternateLinks(path: string, locale: Locale, origin = SWAN_ORIGIN) {
   return [
-    { rel: 'canonical', href: SWAN_ORIGIN + localizedPath(path, locale) },
-    ...LOCALES.map((l) => ({ rel: 'alternate', hrefLang: l, href: SWAN_ORIGIN + localizedPath(path, l) })),
-    { rel: 'alternate', hrefLang: 'x-default', href: SWAN_ORIGIN + localizedPath(path, DEFAULT_LOCALE) },
+    { rel: 'canonical', href: origin + localizedPath(path, locale) },
+    ...LOCALES.map((l) => ({ rel: 'alternate', hrefLang: l, href: origin + localizedPath(path, l) })),
+    { rel: 'alternate', hrefLang: 'x-default', href: origin + localizedPath(path, DEFAULT_LOCALE) },
   ]
 }

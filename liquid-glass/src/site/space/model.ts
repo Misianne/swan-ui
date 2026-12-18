@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { usePublication } from '../publication'
 import { siteWrite } from '../write-policy.ts'
+import { captureOpsRequest } from '../ops/session-requests.ts'
 import type { Category } from '../collection/classify'
 import type { SnapshotEntry } from '../collection/snapshot'
 import type { Site } from '../collection/motion-sites'
@@ -49,19 +50,42 @@ export class ApiIssue extends Error {
   readonly status:number
   constructor(status:number, message:string) { super(message); this.status=status }
 }
+// Capture the mounted workspace at dispatch. Signing in again, even with the
+// same account, must not let an old response act on the new workspace.
+type WorkspaceWrites={account:string;rejected:(status:401|409)=>void}
+let workspace:WorkspaceWrites|undefined
+export function watchWorkspaceWrites(account:string,rejected:WorkspaceWrites['rejected']){
+  const session={account,rejected}
+  workspace=session
+  return ()=>{if(workspace===session)workspace=undefined}
+}
 export async function api<T>(url:string,body?:unknown,account?:string,signal?:AbortSignal):Promise<T> {
+  const ops=url.startsWith('/api/admin/')?captureOpsRequest(url,account,signal):undefined
+  const session=body!==undefined&&account&&account===workspace?.account&&(url==='/api/boards'||url==='/api/network')?workspace:undefined
   const response=await fetch(url,{method:body===undefined?'GET':url==='/api/desk'||url.startsWith('/api/admin/')?'PATCH':'POST',
     ...(body===undefined?{}:siteWrite),
     headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(account&&(body!==undefined||url==='/api/market')?{'X-Swan-Account':account}:{})},
     body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal})
+  if(response.status===401)ops?.(401)
   const data=await response.json().catch(()=>null)
-  if (!response.ok||data==null) throw new ApiIssue(response.status,data?.error||String(response.status))
+  if(response.status!==401)ops?.(response.status,typeof data?.error==='string'?data.error:undefined)
+  if(session){
+    if(session!==workspace||signal?.aborted)throw new DOMException('','AbortError')
+    if(response.status===401||response.status===409){
+      if(response.status===401)workspace=undefined
+      session.rejected(response.status)
+    }
+  }
+  if (!response.ok||data==null) {
+    const fallback=ops&&response.status===403?'当前身份没有此操作权限。':String(response.status)
+    throw new ApiIssue(response.status,data?.error||fallback)
+  }
   return data
 }
 
 export function useData<T>(url:string,epoch:string|number=0) {
   const resource=typeof epoch==='string'?url+'::'+epoch:url
-  const [result,set]=useState<{key:string;data?:T;failed?:boolean}>({key:''})
+  const [result,set]=useState<{key:string;data?:T;failed?:boolean;httpStatus?:number}>({key:''})
   const [refresh,retry]=useState(0)
   const {generation}=usePublication()
   // These records can be changed from another session without changing the
@@ -86,7 +110,9 @@ export function useData<T>(url:string,epoch:string|number=0) {
     const account=url==='/api/market'&&typeof epoch==='string'?epoch:undefined
     void api<T>(url,undefined,account,ctrl.signal).then(data=>{
       if (!ctrl.signal.aborted) set({key:resource,data})
-    }).catch(()=>{if (!ctrl.signal.aborted) set({key:resource,failed:true})})
+    }).catch(error=>{
+      if (!ctrl.signal.aborted) set({key:resource,failed:true,httpStatus:error instanceof ApiIssue?error.status:undefined})
+    })
     return ()=>ctrl.abort()
   },[url,refresh,epoch,generation])
   return {...(resource===result.key?result:{}),retry:()=>retry(x=>x+1)}

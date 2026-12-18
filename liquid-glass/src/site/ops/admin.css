@@ -61,6 +61,7 @@
 [data-theme=dark] .ops-toolbar[data-glass-host] {background:color-mix(in srgb,var(--surface) 90%,var(--foreground))}
 .ops-toolbar [aria-disabled=true] {cursor:default}
 .ops-toolbar :is(a,button):focus-visible,.ops-page [role=radiogroup] [role=radio]:focus-visible {outline:2px solid var(--ring);outline-offset:-2px}
+.ops-page :is(.ops-grid-tabs,.ma-track,.or-tabs) [role=radio][aria-checked=false]:not(:hover) {color:color-mix(in srgb,var(--ops-muted) 75%,var(--ops-ink))}
 .ops-toolbar .ops-icon,.ops-mobile {width:34px;padding:0}
 .ops-toolbar .ops-icon svg,.ops-mobile svg {width:18px;height:18px}
 .ops-toolbar .ops-icon:is(:hover,:focus-visible) {color:var(--ops-accent)}
@@ -72,6 +73,17 @@
 .ops-demo {color:var(--ops-muted);font-size:12px}
 .ops-profile {gap:8px;padding:3px 10px 3px 3px;margin-left:8px;font-size:13px;font-weight:500;border:1px solid var(--ops-border);color:var(--ops-ink);background:var(--ops-surface);height:42px}
 .ops-profile .ops-grid-avatar {width:34px;height:34px}
+@media (min-width:48rem) and (hover:hover) and (pointer:fine) {
+  .ops-end .ops-toolbar,:is(.ops-grid-tabs,.ma-track,.or-tabs) [role=radiogroup] {padding:.125rem}
+  .ops-end .ops-icon {width:1.75rem;min-width:1.75rem;height:1.75rem}
+  .ops-end .ops-icon svg {width:1rem;height:1rem}
+  .ops-end .ops-profile {height:2rem}
+  .ops-profile .ops-grid-avatar {width:1.5rem;height:1.5rem}
+}
+@media (pointer:coarse) {
+  .ops-end .ops-toolbar {padding:2px}
+  .ops-end .ops-icon,.ops-mobile,.ops-profile,:is(.ops-grid-tabs,.ma-track,.or-tabs) [role=radio] {min-width:44px;min-height:44px}
+}
 .ops-profile-name {max-width:96px;text-overflow:ellipsis;overflow:hidden}
 .ops-profile>span>svg:last-child {color:var(--ops-muted)}
 .ops-profile-menu [data-glass-list]>div:first-child {padding:10px 13px;border-bottom:1px solid var(--border);margin-bottom:4px}

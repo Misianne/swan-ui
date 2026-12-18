@@ -28,6 +28,8 @@ async function mountScroll({
   const observedTargets = []
   let resizeCallback = null
   let observerDisconnected = false
+  const mutationObservers = []
+  const mutationObservations = []
 
   const counts = {
     rootClientHeight: 0,
@@ -141,15 +143,30 @@ async function mountScroll({
     disconnect() { observerDisconnected = true }
   }
 
-  let mutationCallback
   class FakeMutationObserver {
-    constructor(cb) { mutationCallback = cb }
-    observe(target, options) {
-      assert.equal(target, body)
-      assert.ok(options.subtree && options.childList && options.attributes)
-      assert.ok(options.attributeFilter.includes('style'))
+    constructor(cb) {
+      this.cb = cb
+      this.targets = []
+      this.disconnected = false
+      mutationObservers.push(this)
     }
-    disconnect() { mutationCallback = undefined }
+    observe(target, options) {
+      this.targets.push({ target, options })
+      mutationObservations.push({ target, options })
+      if (target === body) {
+        assert.ok(options.subtree && options.childList && options.attributes)
+        assert.ok(options.attributeFilter.includes('style'))
+      } else if (target === root) {
+        assert.equal(options.subtree, undefined)
+        assert.equal(options.attributes, true)
+        assert.ok(Array.isArray(options.attributeFilter))
+        assert.ok(options.attributeFilter.includes('class'))
+        assert.ok(options.attributeFilter.includes('style'))
+      } else {
+        assert.fail('unexpected mutation target')
+      }
+    }
+    disconnect() { this.disconnected = true }
   }
 
   const setTimeoutFn = (cb, delay = 0) => {
@@ -232,6 +249,14 @@ async function mountScroll({
     for (const key of Object.keys(counts)) counts[key] = 0
   }
 
+  function dispatchMutation(collect) {
+    for (const observer of mutationObservers) {
+      if (observer.disconnected) continue
+      const records = collect(observer)
+      if (records?.length) observer.cb(records)
+    }
+  }
+
   return {
     state,
     counts,
@@ -242,6 +267,7 @@ async function mountScroll({
     scrollCalls,
     capturedPointers,
     observedTargets,
+    mutationObservations,
     windowListeners,
     trackListeners,
     resetCounts,
@@ -264,17 +290,34 @@ async function mountScroll({
       resizeCallback?.([])
     },
     mutate(...targets) {
-      mutationCallback?.(targets.map(target => ({ target })))
+      dispatchMutation(observer => observer.targets.some(({ target }) => target === body)
+        ? targets.map(target => ({ target }))
+        : null)
+    },
+    mutateAttribute(target, attributeName) {
+      dispatchMutation(observer => observer.targets.flatMap(({ target: scope, options }) => {
+        if (!options.attributes || !options.attributeFilter) return []
+        if (scope === root) {
+          return target === root && options.attributeFilter.includes(attributeName)
+            ? [{ target, attributeName }]
+            : []
+        }
+        const matches = target === body || (options.subtree && target !== root)
+        return matches && options.attributeFilter.includes(attributeName)
+          ? [{ target, attributeName }]
+          : []
+      }))
     },
     fireContentEvent(type, target) { emit(windowListeners, type, { target }) },
-    observesMutations: () => !!mutationCallback,
+    observesMutations: () => mutationObservers.some(observer => !observer.disconnected && observer.targets.length),
+    observesMutationTarget: target => mutationObservations.some(entry => entry.target === target),
     fireTrack(type, event) {
       emit(trackListeners, type, event)
     },
     unmount() {
       cleanup?.()
     },
-    isDisconnected: () => observerDisconnected,
+    isDisconnected: () => observerDisconnected && mutationObservers.every(observer => observer.disconnected),
     pendingFrameCount: () => frames.size,
     pendingTimerCount: () => timers.size,
   }
@@ -414,6 +457,92 @@ test('页面静止时溢出区出现、增高和收回，轨道同步显示、�
   assert.ok(env.attributes.has('data-empty'))
   assert.equal(env.pendingTimerCount(), 0)
   env.unmount()
+})
+
+test('页面静止时 data-state 与根节点白名单属性触发溢出复查，轨道不反复触发自身且卸载释放监听', async () => {
+  const env = await mountScroll({ viewportHeight: 800, scrollHeight: 800, trackHeight: 760 })
+  const content = {}
+  assert.ok(env.attributes.has('data-empty'))
+  assert.ok(env.observesMutationTarget(env.root))
+  const rootObservation = env.mutationObservations.find(entry => entry.target === env.root)
+  assert.equal(rootObservation.options.subtree, undefined)
+  assert.ok(rootObservation.options.attributeFilter.includes('data-state'))
+  assert.ok(!rootObservation.options.attributeFilter.includes('title'))
+  const bodyObservation = env.mutationObservations.find(entry => entry.options.subtree)
+  assert.ok(bodyObservation.options.attributeFilter.includes('data-state'))
+  assert.ok(!bodyObservation.options.attributeFilter.includes('title'))
+  env.resetCounts()
+
+  // 白名单之外的属性不触发复查。
+  env.state.scrollHeight = 4000
+  env.mutateAttribute(content, 'title')
+  assert.equal(env.counts.setTimeout, 0)
+  assert.equal(env.pendingTimerCount(), 0)
+
+  // [data-state=open] 出现：连续 60 次变更合并为一次受限延迟复查，静止期间不读取布局。
+  for (let i = 0; i < 60; i++) env.mutateAttribute(content, 'data-state')
+  assert.equal(env.counts.setTimeout, 1)
+  assert.equal(env.counts.pageScrollHeight, 0)
+  env.advanceTime(159)
+  assert.equal(env.counts.pageScrollHeight, 0)
+  env.advanceTime(1)
+  env.flushFrames()
+  assert.equal(env.counts.pageScrollHeight, 1)
+  assert.equal(env.attributes.has('data-empty'), false)
+  assert.equal(env.thumb.style.height, '152px')
+
+  // 滚动后恢复静止，供后续静止变更验证滑块位置。
+  env.fireScroll(1200)
+  env.advanceTime(920)
+  env.flushFrames()
+  env.resetCounts()
+
+  // html.className 切换使绝对定位内容撑高。
+  env.state.scrollHeight = 8000
+  env.mutateAttribute(env.root, 'class')
+  assert.equal(env.counts.setTimeout, 1)
+  assert.equal(env.counts.pageScrollHeight, 0)
+  env.advanceTime(160)
+  env.flushFrames()
+  assert.equal(env.counts.pageScrollHeight, 1)
+  assert.equal(env.thumb.style.height, '76px')
+  assert.equal(env.thumb.style.transform, 'translate3d(0,114.00px,0)')
+
+  // html.style 变化使溢出区收回。
+  env.resetCounts()
+  env.state.scrollHeight = 800
+  env.mutateAttribute(env.root, 'style')
+  env.advanceTime(160)
+  env.flushFrames()
+  assert.equal(env.counts.pageScrollHeight, 1)
+  assert.ok(env.attributes.has('data-empty'))
+
+  // 轨道、滑块自身样式以及组件写入根节点的 data-swan-* 均不触发复查，避免自循环。
+  env.resetCounts()
+  env.mutateAttribute(env.track, 'style')
+  env.mutateAttribute(env.thumb, 'style')
+  env.mutateAttribute(env.root, 'data-swan-scroll')
+  env.mutateAttribute(env.root, 'data-swan-dragging')
+  assert.equal(env.counts.setTimeout, 0)
+  assert.equal(env.counts.pageScrollHeight, 0)
+  assert.equal(env.pendingTimerCount(), 0)
+
+  // 卸载释放两类观察器与监听，之后的属性变更不再调度或读取布局。
+  env.unmount()
+  assert.equal(env.observesMutations(), false)
+  assert.equal(env.isDisconnected(), true)
+  assert.equal(env.pendingTimerCount(), 0)
+  assert.equal(env.pendingFrameCount(), 0)
+  for (const set of env.windowListeners.values()) assert.equal(set.size, 0)
+  for (const set of env.trackListeners.values()) assert.equal(set.size, 0)
+  env.resetCounts()
+  env.state.scrollHeight = 4000
+  env.mutateAttribute(content, 'data-state')
+  env.mutateAttribute(env.root, 'class')
+  env.advanceTime(500)
+  env.flushFrames()
+  assert.equal(env.counts.pageScrollHeight, 0)
+  assert.equal(env.counts.setTimeout, 0)
 })
 
 test('溢出复查复用滚动结束与尺寸更新，不在滚动期间测量或在卸载后继续调度', async () => {

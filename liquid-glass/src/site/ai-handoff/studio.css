@@ -20,6 +20,7 @@
 }
 .ais-icon { flex: none }
 .ais .ais-btn { max-width: 100%; height: auto; min-height: 34px; padding-block: 6px; white-space: normal; line-height: 1.35 }
+.ais-library-foot > .ais-btn, .ais-tools-head > .ais-btn { min-height: 32px }
 .ais-icon-button {
   display: inline-grid;
   place-items: center;

@@ -1,10 +1,12 @@
-import { alternateLinks, brand, GLASS_PROJECT, localeFromParam, LOCALES, shareMeta, type Locale } from '../i18n'
-import { getEntry } from './catalog'
+import { brand, GLASS_PROJECT, LOCALES, type Locale } from '../i18n'
+import type { Entry } from './catalog'
 
 const words = {
   unlisted: ['这个资源暂未上架。', 'This resource is currently unavailable.', '현재 이용할 수 없는 자료입니다.', 'このリソースは現在公開されていません。', 'Bu kaynak şu an yayında değil.'],
   components: ['组件库', 'Components', '컴포넌트', 'コンポーネント', 'Bileşenler'],
   inspiration: ['设计灵感', 'Design inspiration', '디자인 영감', 'デザインのヒント', 'Tasarım ilhamı'],
+  componentSummary: ['浏览界面组件，试用交互效果，查看用法与设计细节。', 'Browse interface components, try their interactions and explore usage and design details.', '인터페이스 컴포넌트를 살펴보고 상호작용과 사용법을 확인하세요.', 'UI コンポーネントを試し、使い方やデザインの詳細を確認できます。', 'Arayüz bileşenlerine göz atın, etkileşimleri deneyin ve kullanım ayrıntılarını inceleyin.'],
+  inspirationSummary: ['逐步体验界面流程，了解每一步使用的组件与交互。', 'Explore interface flows step by step and see the components behind each interaction.', '화면 흐름을 단계별로 체험하고 각 단계의 컴포넌트를 살펴보세요.', '画面の流れを順に体験し、各ステップの操作やコンポーネントを確認できます。', 'Ekran akışlarını adım adım deneyin ve her etkileşimde kullanılan bileşenleri inceleyin.'],
   search: ['搜索组件或场景', 'Find components or flows', '컴포넌트 및 흐름 검색', 'コンポーネントやフローを検索', 'Bileşen veya akış ara'],
   clear: ['清空', 'Clear', '지우기', 'クリア', 'Temizle'],
   all: ['全部组件', 'All components', '모든 컴포넌트', 'すべて', 'Tüm bileşenler'],
@@ -62,12 +64,13 @@ export function labels(locale: Locale) {
   return Object.fromEntries(Object.entries(words).map(([key, texts]) => [key, texts[i]])) as Labels
 }
 
-export function collectionHead(section: Section, prefix?: string, slug?: string) {
-  const locale = localeFromParam(prefix) ?? 'zh'
-  const path = '/' + section + (slug ? '/' + slug : '')
-  const entry = slug ? getEntry(section, slug) : null
+export function collectionCard(section: Section, locale: Locale, entry?: Entry) {
+  const t = labels(locale)
   return {
-    meta: [{ title: [entry?.title[locale], labels(locale)[section], brand(locale)].filter(Boolean).join(' · ') }, ...shareMeta(path, locale)],
-    links: alternateLinks(path, locale),
+    path: '/' + section + (entry ? '/' + entry.slug : ''),
+    title: [entry?.title[locale], t[section], brand(locale)].filter(Boolean).join(' · '),
+    description: !entry ? (section === 'components' ? t.componentSummary : t.inspirationSummary)
+      : entry.kind === 'glass' ? entry.doc.description[locale]
+      : (entry.kind === 'scene' ? entry.scene : entry.sample).summary[locale],
   }
 }
