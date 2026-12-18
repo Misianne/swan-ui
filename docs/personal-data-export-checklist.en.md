@@ -19,7 +19,7 @@
 - **File format & encoding**:
   - Default download filename: `swan-ui-data.json`
   - MIME type & encoding: `application/json` (UTF-8 without BOM via browser `Blob`, 2-space indented JSON)
-  - Timestamps: `exported` uses ISO-8601 UTC format (`YYYY-MM-DDTHH:mm:ss.sssZ`); nested record timestamps (`created`, `updated`, `sent`, `opened`, `since`, `closed`, `paid`, `ends`, `returned`, `decided`, `published`) use Unix epoch milliseconds.
+  - `exported` uses ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`). Present timestamps in child records such as `created`, `updated`, `added` and `published` are in Unix milliseconds. A topic awaiting review may have `published` set to `null`.
 
 ## 2. Server Export Top-Level Directory
 
@@ -38,9 +38,9 @@
 
 ### Visibility & Review States (Pending / Hidden / Public)
 
-- **Public (`published` + `visibility: "public"`)**: Approved works that are not hidden and public collections visible to all visitors; published works can be included in portfolios and themed collections.
-- **Hidden (`visibility: "hidden"` or unpublished/removed work)**: Collections marked hidden by the author or hidden works are not shown publicly, while remaining present in the owner's `publicCollections` / `works` export with their visibility/state fields.
-- **Pending (`status: "pending"`)**: Submissions awaiting review are neither publicly visible nor eligible for public collections, while remaining in the author's own `works` export.
+- Check both `state` and `visibility` in `publicCollections`. Visitors also need access to the author’s profile and at least one visible item.
+- The export includes hidden collections and withdrawn works. `works[].status` describes the current submission. A withdrawn work can still have the value `published`. There is no per-work visibility flag in this export.
+- A first submission under review cannot be added to a public collection. During review of an update, the previous public edition may still be visible and eligible for inclusion.
 
 ## 3. UI Notices, Cancellation & Error Handling
 

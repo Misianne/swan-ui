@@ -19,7 +19,7 @@
 - **文件格式与编码**：
   - 默认下载文件名：`swan-ui-data.json`
   - MIME 类型与编码：`application/json`（浏览器 `Blob` 默认 UTF-8，无 BOM，2 空格缩进 JSON）
-  - 时间格式：`exported` 为 ISO-8601 UTC 字符串格式（`YYYY-MM-DDTHH:mm:ss.sssZ`）；子记录中的 `created`、`updated`、`sent`、`opened`、`since`、`closed`、`paid`、`ends`、`returned`、`decided`、`published` 为 Unix 毫秒时间戳。
+  - `exported` 使用 ISO-8601 UTC（`YYYY-MM-DDTHH:mm:ss.sssZ`）。`created`、`updated`、`added`、`published` 等子记录时间有值时采用 Unix 毫秒。等待审核的主题合集可能显示 `published` 为 `null`。
 
 ## 二、服务端导出顶层目录核对
 
@@ -38,9 +38,9 @@
 
 ### 作品与合集状态区分（待审 / 隐藏 / 公开）
 
-- **公开（`published` + `visibility: "public"`）**：作品已通过审核且未下架，公开合集对所有访客可见，并可作为公开作品被收录进「作品集与主题合集」。
-- **隐藏（`visibility: "hidden"` 或作品被下架）**：作者设为隐藏的合集或被运营下架的内容不再对公众展示，但本人导出个人数据时仍完整包含在 `publicCollections` / `works` 中并带有对应 `visibility` / 状态字段。
-- **待审（`status: "pending"`）**：尚未通过审核的投稿或待核验状态不会对外公开，也不可被收录进公开作品集，但会保留在作者本人的 `works` 导出记录中。
+- 在 `publicCollections` 中同时看 `state` 和 `visibility`。访客能看到合集，还需要作者主页公开且至少有一件可见作品。
+- 本人导出包含隐藏合集和已下架的作品。`works[].status` 表示当前稿件的审核状态，下架后仍可能是 `published`。导出中没有单件作品的可见性字段。
+- 首次投稿待审时没有公开版本可收录。已有作品提交修订后，即使新稿处于 `pending`，上一公开版仍可能对访客可见并能加入合集。
 
 ## 三、界面告知、取消与错误处理核对
 
