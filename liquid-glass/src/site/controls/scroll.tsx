@@ -171,10 +171,15 @@ export function SwanScroll() {
     const mutations = new MutationObserver(records => {
       if (!moving && records.some(outsideRail)) checkOverflow()
     })
+    const contentAttributes = ['class', 'style', 'hidden', 'open', 'data-state', 'height', 'width']
     mutations.observe(document.body, {
       subtree: true, childList: true, characterData: true,
-      attributeFilter: ['class', 'style', 'hidden', 'open', 'height', 'width'], attributes: true,
+      attributeFilter: contentAttributes, attributes: true,
     })
+    // [data-state] and root class/style can reveal out-of-flow content without
+    // resizing body or html. Watch only the root element itself with the same
+    // attribute whitelist; swanScroll/swanDragging dataset writes are not matched.
+    mutations.observe(root, { attributes: true, attributeFilter: contentAttributes })
     const contentEvents = ['load', 'transitionend', 'animationend']
     for (const type of contentEvents) window.addEventListener(type, contentChanged, true)
     window.addEventListener('resize', refreshLayout)
