@@ -114,30 +114,75 @@ export function CodeBlock({
 
 // ── Install command with package-manager tabs ──
 // One choice for the whole site, remembered across visits (and shared by every instance).
+// When storage is unavailable or read-only, keep the chosen package manager in memory so
+// every command on the page still switches and stays in sync.
 
+const DEFAULT_PM: PackageManager = 'npm'
 const pmListeners = new Set<() => void>()
-const readPm = (): PackageManager => {
+let memoryPm: PackageManager | null = null
+let pmSyncTarget: Window | null = null
+
+const isPackageManager = (value: string | null | undefined): value is PackageManager =>
+  typeof value === 'string' && (PACKAGE_MANAGERS as readonly string[]).includes(value)
+
+const readStorageState = (): { readable: boolean; value: PackageManager | null } => {
   try {
     const v = localStorage.getItem(PM_KEY)
-    if ((PACKAGE_MANAGERS as readonly string[]).includes(v ?? '')) return v as PackageManager
-  } catch {}
-  return 'npm'
+    return { readable: true, value: isPackageManager(v) ? v : null }
+  } catch {
+    return { readable: false, value: null }
+  }
 }
-function setPm(pm: PackageManager) {
-  try {
-    localStorage.setItem(PM_KEY, pm)
-  } catch {}
+
+const readStoredPm = (): PackageManager | null => readStorageState().value
+
+const notifyPm = () => {
   pmListeners.forEach((l) => l())
 }
+
+const onPmStorage = (event: StorageEvent) => {
+  try {
+    if (event.storageArea && event.storageArea !== localStorage) return
+  } catch {}
+  if (event.key !== PM_KEY && event.key !== null) return
+  const current = readStorageState()
+  if (current.readable) {
+    memoryPm = null
+  } else if (event.key === PM_KEY && isPackageManager(event.newValue)) {
+    memoryPm = event.newValue
+  } else {
+    memoryPm = null
+  }
+  notifyPm()
+}
+
+function ensurePmSync() {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function' || pmSyncTarget === window) return
+  pmSyncTarget = window
+  window.addEventListener('storage', onPmStorage)
+}
+
+const readPm = (): PackageManager => memoryPm ?? readStoredPm() ?? DEFAULT_PM
+
+function setPm(pm: PackageManager) {
+  if (!isPackageManager(pm)) return
+  let persisted = false
+  try {
+    localStorage.setItem(PM_KEY, pm)
+    persisted = readStoredPm() === pm
+  } catch {}
+  memoryPm = persisted ? null : pm
+  notifyPm()
+}
+
+function subscribePm(cb: () => void) {
+  ensurePmSync()
+  pmListeners.add(cb)
+  return () => pmListeners.delete(cb)
+}
+
 function usePm() {
-  return useSyncExternalStore(
-    (cb) => {
-      pmListeners.add(cb)
-      return () => pmListeners.delete(cb)
-    },
-    readPm,
-    () => 'npm' as PackageManager,
-  )
+  return useSyncExternalStore(subscribePm, readPm, () => DEFAULT_PM)
 }
 
 /**

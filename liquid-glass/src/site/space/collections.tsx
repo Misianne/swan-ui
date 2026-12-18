@@ -418,6 +418,8 @@ export function CurationTabs<T extends string>({
   return <div className="curation-scroll"><div className={'curation-tabs ' + className} role="tablist"
     data-glass-host="" aria-label={label} ref={root}
     onKeyDown={event => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          event.nativeEvent?.isComposing || event.keyCode === 229) return
       const current = (event.target as HTMLElement).dataset.index
       if (current === undefined) return
       const index = Number(current)

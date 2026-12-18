@@ -32,7 +32,13 @@ async function fixture(file,entry,overrides={},storage=new Map()){
     ...project,words,writing,copyFor,labWords,DEFAULT_LOCALE,localeFromParam,localizedPath,
     useState,useEffect,useLayoutEffect:useEffect,useRef:value=>useState(()=>({current:value}))[0],
     memo:x=>x,useMemo:fn=>fn(),useCallback:fn=>fn,_jsx:jsx,_jsxs:jsx,_Fragment:'fragment',
-    sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+    sessionStorage:{
+      get length(){return storage.size},
+      key:i=>[...storage.keys()][i]??null,
+      getItem:k=>storage.get(k)??null,
+      setItem:(k,v)=>storage.set(k,v),
+      removeItem:k=>storage.delete(k),
+    },
     window:{addEventListener:(k,v)=>listeners.set(k,v),removeEventListener:k=>listeners.delete(k),
       requestAnimationFrame:fn=>fn(),setTimeout:()=>1,clearTimeout:()=>{}},
     ...overrides,
@@ -52,7 +58,7 @@ async function fixture(file,entry,overrides={},storage=new Map()){
     for(const run of effects.splice(0))run()
     return view
   }
-  return {render,listeners,storage}
+  return {render,listeners,storage,scope}
 }
 
 function elements(node){
@@ -325,4 +331,108 @@ test('recovering a stale v1 or versionless draft against server v2 enters confli
   assert.equal(sameRequests[0].id,'w1')
   assert.equal(sameRequests[0].version,2)
   assert.equal(sameRequests[0].work.code,'same-v2-local')
+})
+
+test('switching accounts clears other prefix-adjacent drafts while keeping unrelated keys and blocking stale saves after sign-out',async()=>{
+  const keysOf=map=>[...map.keys()].sort()
+  const unrelated=['swan:locale','swan:theme']
+  const baseForm={kind:'component',origin:'original',title:'T',credit:'C',author:'',tags:'',source:'',changes:'',description:'D',category:'cards',license:'MIT',format:'html',ai:false,included:false}
+
+  const storage=new Map([
+    ['swan:theme','dark'],
+    ['swan:locale','zh'],
+  ])
+  const pagehideHandlers=[]
+  const activeTimers=new Map()
+  let nextTimer=1
+  const windowStub={
+    addEventListener:(type,fn)=>{if(type==='pagehide')pagehideHandlers.push(fn)},
+    removeEventListener:(type,fn)=>{
+      if(type!=='pagehide')return
+      const i=pagehideHandlers.lastIndexOf(fn)
+      if(i>=0)pagehideHandlers.splice(i,1)
+    },
+    requestAnimationFrame:fn=>fn(),
+    setTimeout:fn=>{
+      const id=nextTimer++
+      activeTimers.set(id,fn)
+      return id
+    },
+    clearTimeout:id=>{activeTimers.delete(id)},
+  }
+  const flushTimers=()=>{
+    for(const [id,fn] of [...activeTimers.entries()]){
+      activeTimers.delete(id)
+      fn()
+    }
+  }
+
+  const {render,scope}=await fixture('lab-draft.ts','useLabDraft',{window:windowStub},storage)
+  const writeDraft=(account,keyPart,code)=>{
+    render(account,keyPart,{form:{...baseForm,code},amount:''},true,false)
+    flushTimers()
+  }
+
+  // 1. 准备账号 a 和 ab 的新建、编辑、二创草稿与无关偏好
+  writeDraft('a','new','draft-a-new')
+  writeDraft('a','work:w1','draft-a-work')
+  writeDraft('a','remix:r1','draft-a-remix')
+  writeDraft('ab','new','draft-ab-new')
+  writeDraft('ab','work:w2','draft-ab-work')
+  writeDraft('ab','remix:r2','draft-ab-remix')
+
+  assert.deepEqual(keysOf(storage),[
+    'swan:locale',
+    'swan:studio:a:new',
+    'swan:studio:a:remix:r1',
+    'swan:studio:a:work:w1',
+    'swan:studio:ab:new',
+    'swan:studio:ab:remix:r2',
+    'swan:studio:ab:work:w2',
+    'swan:theme',
+  ])
+
+  // 2. 切换到 ab：仅保留 ab 的草稿与无关偏好，前缀相邻的 a 草稿全部清理
+  scope.clearOtherDrafts('ab')
+  assert.deepEqual(keysOf(storage),[
+    'swan:locale',
+    'swan:studio:ab:new',
+    'swan:studio:ab:remix:r2',
+    'swan:studio:ab:work:w2',
+    'swan:theme',
+  ])
+
+  // 3. 在 ab 下产生新的未落盘编辑，捕获挂起的 pagehide 与延迟保存回调
+  render('ab','work:w2',{form:{...baseForm,code:'draft-ab-pending'},amount:''},true,false)
+  const stalePagehide=[...pagehideHandlers]
+  const staleTimers=[...activeTimers.values()]
+  assert.ok(stalePagehide.length>0,'应注册 pagehide 保存回调')
+  assert.ok(staleTimers.length>0,'应排队延迟保存定时器')
+
+  // 4. 退出登录：清理全部草稿，仅保留无关偏好；再触发旧 pagehide 与延迟保存不得复写
+  scope.clearOtherDrafts(null)
+  assert.deepEqual(keysOf(storage),unrelated)
+
+  for(const fn of stalePagehide)fn()
+  for(const fn of staleTimers)fn()
+  assert.deepEqual(keysOf(storage),unrelated)
+
+  // 5. 反向前缀边界验证：准备 a 与 ab 草稿，切到 a 时 ab 不被误保留
+  const reverseStorage=new Map([
+    ['swan:theme','light'],
+    ['swan:studio:a:new','{}'],
+    ['swan:studio:a:work:w1','{}'],
+    ['swan:studio:a:remix:r1','{}'],
+    ['swan:studio:ab:new','{}'],
+    ['swan:studio:ab:work:w2','{}'],
+    ['swan:studio:ab:remix:r2','{}'],
+  ])
+  const reverse=await fixture('lab-draft.ts','useLabDraft',{},reverseStorage)
+  reverse.scope.clearOtherDrafts('a')
+  assert.deepEqual(keysOf(reverseStorage),[
+    'swan:studio:a:new',
+    'swan:studio:a:remix:r1',
+    'swan:studio:a:work:w1',
+    'swan:theme',
+  ])
 })
