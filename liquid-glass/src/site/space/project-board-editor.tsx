@@ -15,7 +15,9 @@ import {
 } from './project-board-types'
 import { CatalogDialog } from './project-board-catalog'
 
-type Notice = {tone:'ok'|'error';text:string;retry?:()=>void}
+type RetryTarget = {canRetry:boolean;run:()=>void}
+type RegisterRetry = (key:string,target:RetryTarget|null)=>void
+type Notice = {tone:'ok'|'error';text:string;retry?:()=>void;retryKey?:string}
 type Meta = {title:string;description:string;theme:BoardTheme;coverRef:string}
 type Confirm = {kind:'board'}|{kind:'items'}|{kind:'section';section:BoardSection}
 type Leave = 'back'|'duplicate'|'reload'
@@ -33,6 +35,19 @@ function metaChanged(meta:Meta, board:Board) {
 function useReportDraft(key:string, dirty:boolean, report:ReportDraft) {
   useEffect(()=>{ report(key,dirty) },[key,dirty,report])
   useEffect(()=>()=>report(key,false),[key,report])
+}
+
+function useRegisterRetry(key:string, canRetry:boolean, run:()=>void, register:RegisterRetry) {
+  const runRef = useRef(run)
+  runRef.current = run
+  useEffect(()=>{ register(key,{canRetry,run:()=>runRef.current()}) },[key,canRetry,register])
+  useEffect(()=>()=>register(key,null),[key,register])
+}
+
+function liveRetryKey(body:Record<string,unknown>) {
+  if (body.action==='itemSave' && typeof body.note==='string' && typeof body.item==='string') return 'item-note:'+body.item
+  if (body.action==='sectionSave' && typeof body.section==='string') return 'section-save:'+body.section
+  return ''
 }
 
 type Direction = 'up'|'down'|'top'|'bottom'
@@ -122,10 +137,10 @@ function warningFor(words:ReturnType<typeof boardWords>, status:ResourceStatus) 
 }
 
 function SectionEditor({
-  section, index, total, locale, busy, report, onSave, onMove, onRemove,
+  section, index, total, locale, busy, report, registerRetry, onSave, onMove, onRemove,
 }:{
   section:BoardSection;index:number;total:number;locale:Locale;busy:boolean
-  report:ReportDraft
+  report:ReportDraft;registerRetry:RegisterRetry
   onSave:(title:string,note:string)=>Promise<boolean>
   onMove:(direction:Direction)=>void
   onRemove:()=>void
@@ -143,12 +158,14 @@ function SectionEditor({
   const dirty = title.trim()!==lastServer.title || note.trim()!==lastServer.note
   useReportDraft('section-'+section.id, dirty, report)
   async function save() {
-    if (busy||!title.trim()||!dirty) return
+    const nextTitle = title.trim(), nextNote = note.trim()
+    if (busy||!nextTitle||!dirty) return
     setState('saving')
-    const ok = await onSave(title.trim(),note.trim())
-    if (ok) setLastServer({title:title.trim(),note:note.trim()})
+    const ok = await onSave(nextTitle,nextNote)
+    if (ok) { setTitle(nextTitle);setNote(nextNote);setLastServer({title:nextTitle,note:nextNote}) }
     setState(ok?'saved':'error')
   }
+  useRegisterRetry('section-save:'+section.id, dirty && !!title.trim(), ()=>void save(), registerRetry)
   return <div className="pb-section-row">
     <div className="pb-section-fields">
       <input className="sn-field pb-input pb-input-quiet" value={title} maxLength={40} disabled={busy} required aria-label={words.sectionTitle}
@@ -163,8 +180,8 @@ function SectionEditor({
   </div>
 }
 
-const SectionList = memo(function SectionList({board,locale,busy,report,runAction,onRemove}:{
-  board:Board;locale:Locale;busy:boolean;report:ReportDraft;runAction:BoardAction;onRemove:(section:BoardSection)=>void
+const SectionList = memo(function SectionList({board,locale,busy,report,registerRetry,runAction,onRemove}:{
+  board:Board;locale:Locale;busy:boolean;report:ReportDraft;registerRetry:RegisterRetry;runAction:BoardAction;onRemove:(section:BoardSection)=>void
 }) {
   const {id,revision,sections} = board
   function moveSection(index:number,direction:Direction) {
@@ -176,7 +193,7 @@ const SectionList = memo(function SectionList({board,locale,busy,report,runActio
     void runAction('section-order',{action:'sectionOrder',board:id,revision,order})
   }
   return <div className="pb-sections-list">{sections.map((section,index)=>
-    <SectionEditor key={section.id} section={section} index={index} total={sections.length} locale={locale} busy={busy} report={report}
+    <SectionEditor key={section.id} section={section} index={index} total={sections.length} locale={locale} busy={busy} report={report} registerRetry={registerRetry}
       onSave={(title,note)=>runAction('section-'+section.id,{action:'sectionSave',board:id,section:section.id,revision,title,note})}
       onMove={direction=>moveSection(index,direction)} onRemove={()=>onRemove(section)}/>)}
   </div>
@@ -206,8 +223,8 @@ function NewSection({board,locale,busy,limits,report,runAction}:{
   </form>
 }
 
-function ItemNote({item,locale,limit,busy,report,onSaveNote}:{
-  item:BoardItem;locale:Locale;limit:number;busy:boolean;report:ReportDraft;onSaveNote:(note:string)=>Promise<boolean>
+function ItemNote({item,locale,limit,busy,report,registerRetry,onSaveNote}:{
+  item:BoardItem;locale:Locale;limit:number;busy:boolean;report:ReportDraft;registerRetry:RegisterRetry;onSaveNote:(note:string)=>Promise<boolean>
 }) {
   const words = boardWords(locale)
   const [note,setNote] = useState(item.note)
@@ -219,11 +236,13 @@ function ItemNote({item,locale,limit,busy,report,onSaveNote}:{
   const dirty = note.trim()!==lastServer
   useReportDraft('note-'+item.id, dirty, report)
   async function save() {
+    const nextNote = note.trim()
     if (busy||!dirty) return
     setState('saving')
-    const ok = await onSaveNote(note.trim())
-    if (ok) { setLastServer(note.trim());setState('saved') } else setState('error')
+    const ok = await onSaveNote(nextNote)
+    if (ok) { setNote(nextNote);setLastServer(nextNote);setState('saved') } else setState('error')
   }
+  useRegisterRetry('item-note:'+item.id, dirty, ()=>void save(), registerRetry)
   return <div className="pb-note-field" data-dirty={dirty||undefined}>
     <label htmlFor={'pb-note-'+item.id}><Icon name="edit" size={14}/><span className="sr-only">{words.itemNote}</span></label>
     <textarea id={'pb-note-'+item.id} className="pb-textarea" rows={1} value={note} maxLength={limit}
@@ -239,10 +258,10 @@ function ItemNote({item,locale,limit,busy,report,onSaveNote}:{
 }
 
 const ItemEditor = memo(function ItemEditor({
-  item, index, board, locale, noteLimit, busy, selected, report, onSelect, onCoverSaved, runAction,
+  item, index, board, locale, noteLimit, busy, selected, report, registerRetry, onSelect, onCoverSaved, runAction,
 }:{
   item:BoardItem;index:number;board:Board;locale:Locale;noteLimit:number;busy:boolean;selected:boolean
-  report:ReportDraft
+  report:ReportDraft;registerRetry:RegisterRetry
   onSelect:(id:string,checked:boolean)=>void;onCoverSaved:(result:Board)=>void;runAction:BoardAction
 }) {
   const words = boardWords(locale)
@@ -297,7 +316,7 @@ const ItemEditor = memo(function ItemEditor({
       </div>
     </div>
     {warning&&<p className="pb-item-warning">{warning}</p>}
-    <ItemNote item={item} locale={locale} busy={busy} limit={noteLimit} report={report}
+    <ItemNote item={item} locale={locale} busy={busy} limit={noteLimit} report={report} registerRetry={registerRetry}
       onSaveNote={note=>runAction('note-'+item.id,{...ref,action:'itemSave',note},words.noteSaved)}/>
   </article>
 })
@@ -307,6 +326,7 @@ export function BoardEditor({
 }:{id:string;locale:Locale;account:string;limits:BoardList['limits'];onBack:()=>void;onOpenCopy:(id:string)=>void}) {
   const words = boardWords(locale)
   const [detail,setDetail] = useState<Board|null>(null)
+  const [loadVersion,setLoadVersion] = useState(0)
   const [meta,setMeta] = useState<Meta>({title:'',description:'',theme:'lagoon',coverRef:''})
   const [loading,setLoading] = useState(true)
   const [loadError,setLoadError] = useState<unknown>()
@@ -327,6 +347,19 @@ export function BoardEditor({
     if (dirty) drafts.current.add(key); else drafts.current.delete(key)
     setDraftVersion(value=>value+1)
   },[])
+  const retryTargets = useRef(new Map<string,RetryTarget>())
+  const registerRetry = useCallback<RegisterRetry>((key,target)=>{
+    const prev = retryTargets.current.get(key)
+    if (!target) {
+      if (!prev) return
+      retryTargets.current.delete(key)
+      setNotice(current=>current?.retryKey===key?null:current)
+      setDraftVersion(value=>value+1)
+      return
+    }
+    retryTargets.current.set(key,target)
+    if (!prev || prev.canRetry!==target.canRetry) setDraftVersion(value=>value+1)
+  },[])
   const [leave,setLeave] = useState<Leave|null>(null)
   const leaveAction = useRef<(kind:Leave)=>void>(()=>{})
   const leaveFocus = useRef<HTMLElement|null>(null)
@@ -340,7 +373,7 @@ export function BoardEditor({
     setLoading(true);setLoadError(undefined);setNotice(null)
     try {
       const next = await api<Board>('/api/boards?board='+encodeURIComponent(id),undefined,account)
-      setDetail(next);setMeta(metaOf(next));setSelection(new Set())
+      setDetail(next);setLoadVersion(value=>value+1);setMeta(metaOf(next));setSelection(new Set())
     } catch (caught) {
       setLoadError(caught)
     } finally { setLoading(false) }
@@ -375,8 +408,9 @@ export function BoardEditor({
       return true
     } catch (caught) {
       const conflict = caught instanceof ApiIssue && caught.status===409
+      const retryKey = conflict ? '' : liveRetryKey(body)
       setNotice({tone:'error',text:noticeMessage(locale,caught,words.saveError),
-        retry:conflict ? ()=>leaveAction.current('reload') : ()=>{void run(label,body,success,after)}})
+        ...(retryKey ? {retryKey} : {retry:conflict ? ()=>leaveAction.current('reload') : ()=>{void run(label,body,success,after)}})})
       return false
     } finally {
       busyRef.current=false;setBusy('')
@@ -502,6 +536,9 @@ export function BoardEditor({
 
   const shared = detail.visibility==='public'
   const counts = detail.counts
+  const liveRetry = notice?.retryKey ? retryTargets.current.get(notice.retryKey) : undefined
+  const hasRetry = notice?.retryKey ? !!liveRetry : !!notice?.retry
+  const retryDisabled = !!busy || (notice?.retryKey ? !liveRetry?.canRetry : false)
   return <div className="pb-root pb-editor">
     <div className="pb-editor-top">
       <GlassButton size="sm" className="pb-back" icon={<Icon name="back"/>} iconPosition="start" onClick={()=>openLeave('back')}>{words.back}</GlassButton>
@@ -537,9 +574,10 @@ export function BoardEditor({
     </header>
     {notice?.tone==='error'&&<div className="pb-inline-error" role="alert">
       <span>{notice.text}</span>
-      {notice.retry&&<GlassButton size="sm" onClick={notice.retry}>{words.retry}</GlassButton>}
+      {hasRetry&&<GlassButton size="sm" disabled={retryDisabled}
+        onClick={notice.retryKey ? ()=>{const target=retryTargets.current.get(notice.retryKey!);if(target?.canRetry)target.run()} : notice.retry}>{words.retry}</GlassButton>}
     </div>}
-    <div className="pb-editor-grid">
+    <div className="pb-editor-grid" key={loadVersion}>
       <div className="pb-editor-main">
         <section className="pb-items-panel sn-panel">
           <div className="pb-panel-head">
@@ -575,7 +613,7 @@ export function BoardEditor({
             }}>
               {detail.items.map((item,index)=>
               <ItemEditor key={item.id} item={item} index={index} board={detail} locale={locale} noteLimit={limits.itemNote}
-                busy={!!busy} selected={selection.has(item.id)} report={reportDraft} onSelect={selectItem} onCoverSaved={coverSaved} runAction={runAction}/>)}
+                busy={!!busy} selected={selection.has(item.id)} report={reportDraft} registerRetry={registerRetry} onSelect={selectItem} onCoverSaved={coverSaved} runAction={runAction}/>)}
             </ItemList>
             <p className="pb-limit-copy">
               <span>{counts.items}/{limits.items} {words.itemsCount}</span>
@@ -590,7 +628,7 @@ export function BoardEditor({
 
         <section className="pb-sections-panel">
           <div className="pb-panel-head"><h3>{words.sections}</h3><span>{detail.sections.length}/{limits.sections}</span></div>
-          {detail.sections.length>0&&<SectionList board={detail} locale={locale} busy={!!busy} report={reportDraft} runAction={runAction} onRemove={confirmSection}/>}
+          {detail.sections.length>0&&<SectionList board={detail} locale={locale} busy={!!busy} report={reportDraft} registerRetry={registerRetry} runAction={runAction} onRemove={confirmSection}/>}
           <NewSection board={detail} locale={locale} busy={!!busy} limits={limits} report={reportDraft} runAction={runAction}/>
         </section>
 
