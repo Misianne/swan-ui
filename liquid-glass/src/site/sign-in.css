@@ -149,6 +149,14 @@
   padding: .375rem;
   font-size: .8rem;
   line-height: var(--consent-line);
+  cursor: default;
+}
+
+.swan-sign-in .swan-consent label {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
   cursor: pointer;
 }
 
@@ -157,6 +165,7 @@
   width: var(--consent-size);
   height: var(--consent-size);
   margin: calc((var(--consent-line) - var(--consent-size)) / 2) 0 0;
+  cursor: pointer;
 }
 
 .swan-consent a:is(:hover, :focus-visible) {
