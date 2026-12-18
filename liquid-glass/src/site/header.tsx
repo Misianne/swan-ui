@@ -1,4 +1,4 @@
-import { Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { MenuIcon, MoonStarIcon, Sun01Icon, XIcon } from '@hugeicons/core-free-icons'
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react'
@@ -27,6 +27,7 @@ import { UI, inspirationLabel, sitesLabel } from './ui'
 
 import { AccountButton } from './account'
 import { PreferenceContent, PreferenceTriggers, TypographyPanel, useCompactTheme } from './typography-menu'
+import { pickSitesLocaleSwitchState } from './collection/site-return-state'
 import {
   GlassDropdownMenu,
 } from '@/components/liquid-glass/glass-dropdown-menu'
@@ -46,12 +47,22 @@ function sectionFor(path: string): Section {
 
 function LanguageMenu({ locale }: { locale: Locale }) {
   const navigate = useNavigate()
+  const router = useRouter()
   const t = UI[locale].lang
   const narrow = useCompactTheme()
   const [typography, showType] = useState(false)
   function switchTo(next: Locale) {
     try { localStorage.setItem(LOCALE_KEY, next) } catch {}
-    void navigate({ to: '.', params: (old) => ({ ...old, locale: localeParam(next) }), search: true, hash: true, resetScroll: false })
+    const current = router.latestLocation
+    const state = pickSitesLocaleSwitchState(current.pathname, current.search, current.state)
+    void navigate({
+      to: '.',
+      params: (old) => ({ ...old, locale: localeParam(next) }),
+      search: true,
+      hash: true,
+      resetScroll: false,
+      ...(state ? { state } : {}),
+    })
   }
   return (
     <GlassDropdownMenu tempo="quick" onPayloadChange={panel => showType(panel === 'type')}>
