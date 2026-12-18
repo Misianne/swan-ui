@@ -168,6 +168,11 @@ func TestMemberHandoff(t *testing.T) {
 	restore := Request{Action: "cancelCloseCode", Peer: trialPeer, Address: trialEmail, Name: trialName}
 	switch f.Scenario {
 	case "denied":
+		same := change
+		same.Next = f.Password
+		trialStatus(t, s.Member(ctx, same), 400)
+		same.Password, same.Next = f.Next, f.Next
+		trialStatus(t, s.Member(ctx, same), 403)
 		wrong := bind
 		wrong.Expected = ""
 		trialStatus(t, s.Member(ctx, wrong), 409)

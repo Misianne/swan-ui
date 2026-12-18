@@ -37,7 +37,11 @@ export const EntryCards = memo(function EntryCards({ entries, locale, from }: { 
             <div>
               <h3><Link to="/{-$locale}/components/21st" state={{ fromGallery: from }} params={{ locale: localeParam(locale) }}
                 search={{ item: id }}><bdi>{title[locale]}</bdi></Link></h3>
-              <span><bdi>{author || '21st'}</bdi> · {categories[category][locale]}</span>
+              <span className="sw-credit">
+                <bdi className="sw-credit-author" title={author || '21st'}>{author || '21st'}</bdi>
+                <span className="sw-credit-sep" aria-hidden>·</span>
+                <span className="sw-credit-source">{categories[category][locale]}</span>
+              </span>
             </div>
             <AgentMenu compact id={id} title={title[locale]} locale={locale}
               image={entry.info.tile||entry.info.image||entry.info.tile===undefined?coverBlob(id,entry.info.tile,entry.info.image):undefined}/>
@@ -64,9 +68,15 @@ export const EntryCards = memo(function EntryCards({ entries, locale, from }: { 
               <h3><Link preload={kind === 'glass' ? false : undefined}
                 to={kind === 'scene' ? '/{-$locale}/inspiration/$slug' : '/{-$locale}/components/$slug'}
                 state={{ fromGallery: from }} params={{ locale: localeParam(locale), slug }}>{title[locale]}</Link></h3>
-              <span>{source}{reference && <> · <a className="sw-reference" href={reference} target="_blank" rel="noreferrer">
-                {kind === 'scene' ? t.ref : '21st.dev'} ↗
-              </a></>}</span>
+              <span className="sw-credit">
+                <bdi className="sw-credit-author" title={source}>{source}</bdi>
+                {reference && <>
+                  <span className="sw-credit-sep" aria-hidden>·</span>
+                  <a className="sw-reference sw-credit-source" href={reference} target="_blank" rel="noreferrer">
+                    {kind === 'scene' ? t.ref : '21st.dev'} ↗
+                  </a>
+                </>}
+              </span>
             </div>
             <AgentMenu compact id={id} title={title[locale]} locale={locale}
               />

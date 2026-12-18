@@ -448,7 +448,10 @@ export function memberLife(ctx,{now=Date.now,graceMs=graceDefault}={}) {
       notify(owner,'account','邮箱验证成功','此邮箱可用于密码找回。','#security')
       return info(owner)
     }
-    if(action==='password')return replace(prior,input.next,member,'修改账号密码')
+    if(action==='password'){
+      check(input.next!==input.password,'新密码不能与当前密码相同。')
+      return replace(prior,input.next,member,'修改账号密码')
+    }
     if(action==='export')return dataExport(owner)
     const address=mail.emailOf(owner)?.address
     if(action==='closeCode'&&address){
