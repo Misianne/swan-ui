@@ -658,3 +658,65 @@ test('跨标签 storage 事件同步新包管理器并清除过期写失败内�
     second.unmount()
   }
 })
+
+test('双标签均可读写发生跨标签乱序竞态时以当前持久化值为准，仅不可读时回退合法事件值', () => {
+  const backing = createMemoryStorage({ [PM_KEY]: 'npm' })
+  let readable = true
+  const storage = {
+    getItem(key) {
+      if (!readable) throw new DOMException('Storage blocked', 'SecurityError')
+      return backing.getItem(key)
+    },
+    setItem: (key, value) => backing.setItem(key, value),
+    removeItem: (key) => backing.removeItem(key),
+    clear: () => backing.clear(),
+  }
+  const win = createWindowStub()
+  const copied = []
+  const sandbox = createCodeSandbox({
+    localStorageValue: storage,
+    windowStub: win,
+    clipboard: { writeText: async (text) => { copied.push(text) } },
+  })
+
+  const first = sandbox.hooks.mount(sandbox.InstallCommand, { item: 'button', locale: 'zh' })
+  const second = sandbox.hooks.mount(sandbox.InstallCommand, { item: 'dialog', locale: 'en' })
+  try {
+    // 场景 1：A 切 pnpm 后，B 在 A 的 storage 事件到达前切 bun，持久化当前值已是 bun
+    backing.setItem(PM_KEY, 'pnpm')
+    inspectCommand(first.getTree(), 'zh').tab('bun').props.onClick()
+    assert.equal(backing.getItem(PM_KEY), 'bun')
+    assert.equal(inspectCommand(first.getTree(), 'zh').activePm, 'bun')
+    assert.equal(inspectCommand(second.getTree(), 'en').activePm, 'bun')
+
+    // 较旧的 A(pnpm) storage 事件迟到：因为存储可读且当前值是 bun，绝不能退回 pnpm
+    win.dispatchEvent({ type: 'storage', key: PM_KEY, oldValue: 'npm', newValue: 'pnpm', storageArea: storage })
+    assert.equal(inspectCommand(first.getTree(), 'zh').activePm, 'bun')
+    assert.equal(inspectCommand(second.getTree(), 'en').activePm, 'bun')
+    assert.equal(inspectCommand(first.getTree(), 'zh').displayedCommand, installCommand('button', 'bun'))
+    assert.equal(inspectCommand(second.getTree(), 'en').displayedCommand, installCommand('dialog', 'bun'))
+    inspectCommand(first.getTree(), 'zh').copyButton.props.onClick()
+    inspectCommand(second.getTree(), 'en').copyButton.props.onClick()
+    assert.deepEqual(copied.slice(-2), [installCommand('button', 'bun'), installCommand('dialog', 'bun')])
+
+    // 场景 2：存储可读但已被删除或写成非法值，收到旧事件也不应回填过期事件值，应回落默认 npm
+    backing.removeItem(PM_KEY)
+    win.dispatchEvent({ type: 'storage', key: PM_KEY, newValue: 'pnpm', storageArea: storage })
+    assert.equal(inspectCommand(first.getTree(), 'zh').activePm, 'npm')
+    assert.equal(inspectCommand(second.getTree(), 'en').activePm, 'npm')
+
+    backing.setItem(PM_KEY, 'invalid-pm')
+    win.dispatchEvent({ type: 'storage', key: PM_KEY, newValue: 'yarn', storageArea: storage })
+    assert.equal(inspectCommand(first.getTree(), 'zh').activePm, 'npm')
+    assert.equal(inspectCommand(second.getTree(), 'en').activePm, 'npm')
+
+    // 场景 3：仅当 getItem 抛出异常不可读时，才回退到合法的 event.newValue
+    readable = false
+    win.dispatchEvent({ type: 'storage', key: PM_KEY, newValue: 'pnpm', storageArea: storage })
+    assert.equal(inspectCommand(first.getTree(), 'zh').activePm, 'pnpm')
+    assert.equal(inspectCommand(second.getTree(), 'en').activePm, 'pnpm')
+  } finally {
+    first.unmount()
+    second.unmount()
+  }
+})

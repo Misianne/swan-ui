@@ -125,14 +125,16 @@ let pmSyncTarget: Window | null = null
 const isPackageManager = (value: string | null | undefined): value is PackageManager =>
   typeof value === 'string' && (PACKAGE_MANAGERS as readonly string[]).includes(value)
 
-const readStoredPm = (): PackageManager | null => {
+const readStorageState = (): { readable: boolean; value: PackageManager | null } => {
   try {
     const v = localStorage.getItem(PM_KEY)
-    return isPackageManager(v) ? v : null
+    return { readable: true, value: isPackageManager(v) ? v : null }
   } catch {
-    return null
+    return { readable: false, value: null }
   }
 }
+
+const readStoredPm = (): PackageManager | null => readStorageState().value
 
 const notifyPm = () => {
   pmListeners.forEach((l) => l())
@@ -143,9 +145,13 @@ const onPmStorage = (event: StorageEvent) => {
     if (event.storageArea && event.storageArea !== localStorage) return
   } catch {}
   if (event.key !== PM_KEY && event.key !== null) return
-  memoryPm = null
-  if (event.key === PM_KEY && isPackageManager(event.newValue) && readStoredPm() !== event.newValue) {
+  const current = readStorageState()
+  if (current.readable) {
+    memoryPm = null
+  } else if (event.key === PM_KEY && isPackageManager(event.newValue)) {
     memoryPm = event.newValue
+  } else {
+    memoryPm = null
   }
   notifyPm()
 }
