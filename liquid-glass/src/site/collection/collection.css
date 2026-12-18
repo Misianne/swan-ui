@@ -22,7 +22,7 @@
 .sw-pages .swan-choice .swan-chevron { position: absolute; inset-inline-end: 8px; top: 50%; translate: 0 -50%; }
 .sw-archive img { display: block; width: 100%; height: 100%; object-fit: contain }
 .sw-card:has(.sw-archive) .sw-caption > div:first-child { min-width: 0 }
-.sw-card:has(.sw-archive) .sw-caption :is(h3, div:first-child > span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.sw-card:has(.sw-archive) .sw-caption h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .sw-archive { --tone: var(--muted-foreground) }
 .sw-archive:is([data-category=pricing], [data-category=ai], [data-category=effects], [data-category=charts], [data-category=auth]) { --tone: color-mix(in srgb, var(--kind-improved), var(--kind-removed)) }
 .sw-archive:is([data-category=buttons], [data-category=feedback], [data-category=forms], [data-category=commerce]) { --tone: var(--kind-improved) }
@@ -162,7 +162,25 @@ html:has(#swan-device-root[data-card]), body:has(#swan-device-root[data-card]) {
 .sw-caption :is(h2, h3) { line-height: 1.35; font-size: 15px; font-weight: 590; letter-spacing: -.01em }
 .sw-caption :is(h2, h3) a::after { content: ''; position: absolute; inset: 0; border-radius: 17px; z-index: 1 }
 .sw-caption :is(h2, h3) a:focus-visible::after { outline: 2px solid var(--kind-improved); outline-offset: 4px }
+.sw-caption > div:first-child { min-width: 0; flex: 1 1 auto }
 .sw-caption > div:first-child > span { display: block; color: var(--sw-quiet); margin-top: 3px; font-size: 12px }
+.sw-caption > div:first-child > span.sw-credit {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.sw-credit-author {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sw-credit-sep { flex: none }
+.sw-credit-source { flex: none; white-space: nowrap }
 .sw-reference { position: relative; z-index: 2; white-space: nowrap }
 .sw-reference:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px }
 .sw-caption > :not(:first-child) { position: relative; z-index: 2; flex: none }
