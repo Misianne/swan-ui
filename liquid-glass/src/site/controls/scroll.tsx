@@ -13,6 +13,7 @@ export function SwanScroll() {
 
     let frame = 0
     let timer = 0
+    let overflowTimer = 0
     let moving = false
     let hideAt = 0
     let max = 0
@@ -52,6 +53,10 @@ export function SwanScroll() {
       if (!timer) timer = window.setTimeout(hide, 920)
     }
     const measureLayout = () => {
+      if (overflowTimer) {
+        clearTimeout(overflowTimer)
+        overflowTimer = 0
+      }
       dirtyLayout = false
       const height = root.clientHeight
       max = Math.max(0, page.scrollHeight - height)
@@ -103,6 +108,19 @@ export function SwanScroll() {
       dirtyLayout = true
       schedule()
     }
+    // Out-of-flow content can change scrollHeight without resizing an observed
+    // box. Coalesce idle changes, leaving active scroll bursts to hide().
+    const checkOverflow = () => {
+      if (moving || dirtyLayout || overflowTimer) return
+      overflowTimer = window.setTimeout(() => {
+        overflowTimer = 0
+        if (!moving) refreshLayout()
+      }, 160)
+    }
+    const outsideRail = ({ target }: MutationRecord | Event) => target !== track && target !== thumb
+    const contentChanged = (event: Event) => {
+      if (outsideRail(event)) checkOverflow()
+    }
     const refreshScroll = () => {
       dirtyScroll = true
       schedule()
@@ -150,6 +168,15 @@ export function SwanScroll() {
     observer.observe(document.body)
     observer.observe(root)
     observer.observe(track)
+    const mutations = new MutationObserver(records => {
+      if (!moving && records.some(outsideRail)) checkOverflow()
+    })
+    mutations.observe(document.body, {
+      subtree: true, childList: true, characterData: true,
+      attributeFilter: ['class', 'style', 'hidden', 'open', 'height', 'width'], attributes: true,
+    })
+    const contentEvents = ['load', 'transitionend', 'animationend']
+    for (const type of contentEvents) window.addEventListener(type, contentChanged, true)
     window.addEventListener('resize', refreshLayout)
     window.addEventListener('scroll', scroll, { passive: true })
     window.addEventListener('blur', finish)
@@ -164,6 +191,9 @@ export function SwanScroll() {
       delete root.dataset.swanScroll
       delete track.dataset.moving
       observer.disconnect()
+      mutations.disconnect()
+      for (const type of contentEvents) window.removeEventListener(type, contentChanged, true)
+      clearTimeout(overflowTimer)
       cancelAnimationFrame(frame)
       clearTimeout(timer)
       window.removeEventListener('resize', refreshLayout)
