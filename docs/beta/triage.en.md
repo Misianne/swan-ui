@@ -21,7 +21,7 @@ This guide defines how beta testers classify publicly reproducible issues, fill 
 
 ## Copyable report template
 
-When filling out the [bug report form](https://github.com/ithtelab/swan-ui/issues/new?template=bug.yml), copy and complete all seven required fields below:
+When filling out the [bug report form](https://github.com/ithtelab/swan-ui/issues/new?template=bug.yml), copy and complete all eight required fields below:
 
 - Put **Page path**, **Build or version**, and **Screen and environment** in **Page and environment**.
 - Put **Suggested severity** and **Steps to reproduce** in **Steps to reproduce**.
@@ -29,7 +29,7 @@ When filling out the [bug report form](https://github.com/ithtelab/swan-ui/issue
 
 ```markdown
 - Suggested severity: Blocker / Regression (Major) / Suggestion (confirmed by maintainers)
-- Build or version: <commit SHA or build identifier, e.g. bf6c4e2>
+- Build or version: <commit SHA or build identifier, e.g. 8c485fc>
 - Page path: <relative path without account identifiers or query strings, e.g. /components>
 - Screen and environment: <viewport W × H / device type / browser and version / light or dark theme / UI language>
 - Steps to reproduce:
@@ -37,64 +37,64 @@ When filling out the [bug report form](https://github.com/ithtelab/swan-ui/issue
   2. <action or simulated condition>
   3. <point where the issue appears>
 - Expected result: <specific UI, focus, or state outcome expected after a fix>
-- Actual result: <observed behavior, redacted status code or message, and reproduction rate>
+- Actual result: <observed behavior, redacted status code or message, and observed reproduction count>
 - Temporary fallback / workaround: <usable workaround if any, or "None">
 ```
 
 For backend endpoint checks or local rehearsal runs, see the [backend review guide](../backend/review.en.md) to include commands and untested areas.
 
-## Copyable bug report examples (synthetic data only)
+## Copyable bug report examples (hypothetical templates, synthetic data only)
 
-All three examples below use synthetic fixtures and placeholder identifiers with no real accounts, production records, or personal details. Replace the details with your own redacted observations before submitting.
+All three examples below are **hypothetical templates** (not confirmed bugs on `main`) showing how to format different severity levels against the current site UI using synthetic placeholders. Replace every placeholder with your own redacted observations before submitting.
 
-### Example 1: Blocker — mobile keyboard focus trap
+### Example 1 (hypothetical): Blocker — mobile expandable "Filters" keyboard return and focus loss
 
 ```markdown
 - Suggested severity: Blocker
-- Build or version: bf6c4e2 (local rehearsal synthetic build)
+- Build or version: <actual commit SHA, e.g. 8c485fc (local rehearsal synthetic build)>
 - Page path: /components
-- Screen and environment: 390 × 844 / mobile viewport (external keyboard navigation) / Chromium 136 / dark theme / English
+- Screen and environment: 390 × 844 / mobile viewport (external keyboard navigation) / Chromium <version> / dark theme / English
 - Steps to reproduce:
   1. Open /components in a 390 × 844 dark viewport with the default synthetic component catalog loaded.
-  2. Press Tab to reach the "Filters" button and press Enter to open the mobile filter drawer.
-  3. Press Tab through the filter options, then try Shift+Tab to return to the drawer header or Esc to close the drawer.
-- Expected result: Keyboard focus should stay within the open filter drawer and reach both "Apply" and "Close". Pressing Esc should close the drawer and return focus to the "Filters" trigger button.
-- Actual result: After the third filter item, Tab moves focus behind the drawer onto background gallery cards. Focus cannot return to "Apply" or "Close" via keyboard, and Esc does nothing (reproduced 3/3), leaving keyboard users unable to apply filters or exit the drawer.
-- Temporary fallback / workaround: None with keyboard alone; the only way out is tapping the backdrop on touch or reloading the page (which resets selected filters).
+  2. Press Tab to reach the in-page expandable "Filters" trigger button and press Enter to expand the filter panel.
+  3. Press Tab through the expanded filter controls, then press Esc to collapse the panel.
+- Expected result: Pressing Esc should collapse the in-page filter panel and return keyboard focus cleanly to the "Filters" trigger button so keyboard users can continue navigating the list.
+- Actual result: <fill in observed behavior, e.g. Esc collapses the panel but focus drops to document body, plus observed reproduction count such as 2/2>
+- Temporary fallback / workaround: None with keyboard alone; touch tapping page controls or reloading resets the view (clearing selected filters).
 ```
 
-### Example 2: Regression / Major — failed request recovery after going offline
+### Example 2 (hypothetical): Regression / Major — offline failure on first unfiltered catalog load and retry recovery
 
 ```markdown
 - Suggested severity: Regression / Major
-- Build or version: bf6c4e2 (local rehearsal synthetic build)
+- Build or version: <actual commit SHA, e.g. 8c485fc (local rehearsal synthetic build)>
 - Page path: /components
-- Screen and environment: 1440 × 900 / desktop / Firefox 137 / light theme / English
+- Screen and environment: 1440 × 900 / desktop / Firefox <version> / light theme / English
 - Steps to reproduce:
-  1. Open /components, search for the synthetic term demo-slider, and confirm page 1 loads normally.
-  2. Switch the browser DevTools Network panel to Offline, then click next to load page 2.
-  3. Once the load-failure banner and "Retry" button appear, switch Network back to Online and click "Retry".
-- Expected result: Clicking "Retry" after reconnecting should send a fresh catalog request, load page 2 of synthetic results, clear the error banner, and keep focus or announce the updated list.
-- Actual result: Clicking "Retry" puts the button into a loading state without sending a new request; the error banner stays visible and the list remains empty (reproduced 3/3) with no new network entry in DevTools.
-- Temporary fallback / workaround: Reload the page manually after reconnecting, or clear the search field and type demo-slider again to trigger a fresh fetch.
+  1. Open browser DevTools Network panel and block or simulate offline only for local /api/gallery requests before opening the page (do not enter a search term, which paginates local results, and avoid prefetched next pages).
+  2. Visit unfiltered /components for the first time and wait for the load-failure banner and "Retry" button to appear.
+  3. Remove the block/offline rule for local /api/gallery and click "Retry".
+- Expected result: Clicking "Retry" after reconnecting should send a fresh GET /api/gallery request, load the synthetic catalog, and clear the error banner.
+- Actual result: <fill in observed DevTools request count, HTTP status code, whether the error banner clears, and observed reproduction count>
+- Temporary fallback / workaround: Reload /components manually after reconnecting to fetch the catalog.
 ```
 
-### Example 3: Suggestion — repeated save lacks pending guard and shows a spurious draft conflict notice
+### Example 3 (hypothetical): Suggestion — rapid double-click save feedback and request-count check on slow networks
 
-> Note: In this example, the first save succeeds and no draft content is lost, so it is filed as a **Suggestion**. If repeated saves leave the editor stuck, create duplicate entries, or overwrite newer edits with older content, file it as **Regression / Major** (or **Blocker** if data is lost).
+> Note: The current build already includes in-flight save deduplication; check the actual **number of save requests** in DevTools before filing. File as **Suggestion** if only the slow-network pending feedback or copy could be clearer; if you observe duplicate writes, a stuck editor, or older content overwriting newer edits, file as **Regression / Major** (or **Blocker** if data is lost).
 
 ```markdown
 - Suggested severity: Suggestion
-- Build or version: bf6c4e2 (local rehearsal synthetic build)
+- Build or version: <actual commit SHA, e.g. 8c485fc (local rehearsal synthetic build)>
 - Page path: /dashboard
-- Screen and environment: 1440 × 900 / desktop / Chrome 136 / light theme / English
+- Screen and environment: 1440 × 900 / desktop / Chrome <version> / light theme / English
 - Steps to reproduce:
   1. Open the demo creator workspace on the local rehearsal site, create a synthetic draft named demo-card-01, and edit a sample line of copy.
-  2. Throttle the browser DevTools Network panel to Slow 3G to simulate a slow connection.
-  3. Click "Save draft" twice within 300 ms and wait for both responses to complete.
-- Expected result: The first click should immediately place "Save draft" into a disabled saving state to prevent duplicate writes for the same revision, showing a single "Saved" confirmation when finished.
-- Actual result: The button stays clickable while the first save is still in flight, sending a second save request. The UI shows "Saved" and then briefly flashes a "Draft revision conflict, please retry" notice. Reloading confirms the latest synthetic copy from the first save is intact with no data loss (reproduced 3/3).
-- Temporary fallback / workaround: Wait for the save confirmation to finish before clicking "Save draft" again; if the duplicate notice appears, reload the page to verify the saved draft state.
+  2. Throttle the browser DevTools Network panel to Slow 3G and clear prior network entries.
+  3. Click "Save draft" twice within 300 ms, wait for all requests to finish, and count the save requests sent in DevTools.
+- Expected result: Deduplication keeps a single active save request in flight while the button and status region show clear pending feedback and a single saved confirmation upon completion.
+- Actual result: <fill in actual save request count observed in DevTools (e.g. 1 or 2), exact notices shown in order, whether reloading preserves the latest draft, and observed reproduction count>
+- Temporary fallback / workaround: Wait for the current save status to finish before clicking "Save draft" again; reload to verify the latest saved draft if unsure.
 ```
 
 ## What not to post in the public repository
