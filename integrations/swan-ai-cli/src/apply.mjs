@@ -3,6 +3,7 @@ import {
   chmod, lstat, mkdir, open, realpath, rename, rm,
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { CliError, CLI_VERSION, cleanText } from './core.mjs'
 import { attributionFor } from './prompt.mjs'
 
@@ -143,8 +144,9 @@ export async function fetchApplyFiles(client, item, locale) {
   let cursor = 0
   async function worker() {
     while (cursor < item.files.length) {
-      const name = item.files[cursor++]
-      const content = await client.file(item.id, locale, name)
+      const index = cursor++
+      const name = item.files[index]
+      const content = await client.file(item.id, locale, name, item.fileSha256?.[index])
       const bytes = Buffer.byteLength(content, 'utf8')
       if (bytes > APPLY_LIMITS.fileBytes) {
         throw new CliError('LIMIT_EXCEEDED', `Source file exceeds ${APPLY_LIMITS.fileBytes} bytes: ${name}`, 5)
@@ -257,6 +259,14 @@ export async function applyResource({
     planned.push({ path, segments, dest: state.dest, action: state.action, exists: state.exists })
   }
   const fetched = await fetchApplyFiles(client, item, locale)
+  // A grant, edition or attribution can change even if every file still has
+  // identical bytes. Recheck the live item before planning any local writes.
+  if (item.manifestSha256) {
+    const latest = await client.item(item.id, locale, { manifest: true })
+    if (!isDeepStrictEqual(latest, item)) {
+      throw new CliError('SOURCE_CHANGED', 'Source changed during export. Refresh the item and retry.', 3)
+    }
+  }
   const manifest = manifestText(item)
   const entries = planned.map(entry => ({
     ...entry,

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { access, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -14,6 +15,56 @@ async function exists(path) {
     return false
   }
 }
+
+test('apply pins the authorized edition and rejects equal-length replacements before writing', async t => {
+  const home = await tempDir()
+  t.after(() => cleanup(home))
+  const hash = text => createHash('sha256').update(text).digest('hex')
+  const source = '\uFEFF合成甲\n'
+  const item = { id: 'synthetic', source: 'community', title: 'Synthetic', license: 'MIT',
+    files: ['main.txt'], fileSha256: [hash(source)], manifestSha256: hash('edition A') }
+  for (const [scenario, code] of [
+    ['bad-bytes', 'SOURCE_CHANGED'], ['changed', 'SOURCE_CHANGED'], ['metadata', 'SOURCE_CHANGED'],
+    ['late-revocation', 'NOT_FOUND'], ['partial', 'INVALID_RESPONSE'], ['malformed', 'INVALID_RESPONSE'],
+    ['valid', undefined],
+  ]) {
+    const target = join(home, scenario)
+    let reads = 0, downloads = 0, profile, condition
+    async function fetchImpl(url, { headers }) {
+      if (new URL(url).pathname === '/api/ai/item') {
+        reads++
+        profile = headers.Accept
+        if (scenario === 'partial') return Response.json({ ...item, fileSha256: [] })
+        if (scenario === 'malformed') return Response.json({ ...item, manifestSha256: 'invalid' })
+        if (reads > 1 && scenario === 'late-revocation') return Response.json({ error: 'Missing' }, { status: 404 })
+        if (reads > 1 && scenario === 'metadata') return Response.json({ ...item, title: 'Updated' })
+        return Response.json(item)
+      }
+      downloads++
+      condition = headers['If-Match']
+      if (scenario === 'changed') return Response.json({ error: 'Changed' }, { status: 412 })
+      return new Response(scenario === 'bad-bytes' ? '\uFEFF合成乙\n' : source, {
+        headers: { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment' },
+      })
+    }
+    const result = await invoke(['apply', item.id, '--to', target, '--write', '--json'], {
+      home, env: { SWAN_UI_API: 'https://example.invalid' }, deps: { fetchImpl },
+    })
+    assert.equal(result.json.error?.code, code, scenario)
+    assert.equal(profile, 'application/json; profile="urn:swan-ui:source-manifest:1"')
+    assert.equal(downloads, code === 'INVALID_RESPONSE' ? 0 : 1)
+    if (downloads) assert.equal(condition, '"' + item.fileSha256[0] + '"')
+    if (code) {
+      assert.notEqual(result.exitCode, 0)
+      assert.equal(await exists(target), false)
+      assert.ok(!/合成[甲乙]/.test(result.stderr + result.stdout))
+    } else {
+      assert.equal(reads, 2)
+      assert.equal(result.exitCode, 0)
+      assert.ok((await readFile(join(target, 'main.txt'))).equals(Buffer.from(source)))
+    }
+  }
+})
 
 test('path validator rejects traversal, absolute, Windows reserved, control and git paths', () => {
   assert.equal(validateRelativePath('src/components/GlassButton.tsx'), 'src/components/GlassButton.tsx')

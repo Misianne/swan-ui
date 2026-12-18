@@ -46,6 +46,13 @@ node backend/tools/fixture/run.mjs --serve
 
 | 命令 | 判断依据 |
 | --- | --- |
+| [目录与 AI](../docs/backend/visibility.md) · `node backend/tools/fixture/run.mjs --check-site` | 跨入口下架、重新发布及文件版本变更，旧版本不能继续写入目标目录 |
+| [收藏与项目板](../docs/backend/desk-handoff.md) · `node tools/pilot/postgres/desk-check.mjs` | 账号切换、修订、分享撤销及旧端回读 |
+| [作者与消息](../docs/backend/social-handoff.md) · `node tools/pilot/postgres/social-check.mjs` | 比较作者资料、关注与消息可见性 |
+| [创作与审核](../docs/backend/studio-handoff.md) · `node tools/pilot/postgres/studio-check.mjs` | 多文件工程、历史回退、二创、送审和撤回 |
+| [生成作业](../docs/backend/generation-handoff.md) · `node tools/pilot/postgres/generation-check.mjs` | 模拟任务的授权、取消、超时和重试，不连接真实生成服务 |
+| [变更和找回](../docs/backend/member-handoff.md) · `node tools/pilot/postgres/member-check.mjs` | 模拟投递、改密、找回、注销冷静期与撤销 |
+| [恢复演练](../docs/backend/recovery-drill.md) · `node tools/pilot/postgres/recovery-drill.mjs` | 迁移批次、关联、任务停启与读请求写入的回退 |
 | [普通会员会话](../docs/backend/session-handoff.md) · `node tools/pilot/postgres/session-check.mjs` | 在临时库验证新用户注册、迁入账号登录、并发邀请码、撤销和失败回滚。保持现站写入方 |
 | `node backend/tools/fixture/run.mjs` | 三条合成数据，仅一条可见。编译已完成且即将交付时撤回授权，旧结果应为 404，再次请求不触发编译 |
 | `node backend/tools/fixture/run.mjs --check-service` | 独立进程查询 10,003 条合成记录，8 个客户端逐页验证 160 份响应的成员、顺序与字段。下架后列表和详情同步变化 |
