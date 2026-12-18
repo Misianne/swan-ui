@@ -17,14 +17,16 @@ function createHarness(initialProfile, responder) {
   const authGeneration = { current: 0 }
   const requests = []
   const modals = []
+  const reasons = []
 
   const host = {
     getProfile: () => profile,
     setProfile: next => {
       profile = next
     },
-    openSignIn: onSignedIn => {
+    openSignIn: (onSignedIn, reason) => {
       modals.push(onSignedIn)
+      reasons.push(reason)
     },
     async patchState(accountId, action, slug) {
       requests.push({ accountId, action, slug })
@@ -43,8 +45,21 @@ function createHarness(initialProfile, responder) {
     },
     requests,
     modals,
+    reasons,
   }
 }
+
+test('收藏重新登录区分过期和身份变化，静默浏览不打断当前操作', async () => {
+  for (const [status, reason] of [[401, 'expired'], [409, 'changed']]) {
+    const reject = async () => ({ status, ok: false })
+    const pending = createHarness(userA([]), reject)
+    await pending.controller.change('bookmark', 'card')
+    assert.deepEqual(pending.reasons, [reason])
+    const silent = createHarness(userA([]), reject)
+    await silent.controller.change('visit', 'card')
+    assert.deepEqual(silent.reasons, [])
+  }
+})
 
 test('并发收藏失效只恢复最先返回的一次，跨渲染的迟到响应不会覆盖续做操作', async () => {
   const late = Promise.withResolvers()
