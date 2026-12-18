@@ -64,7 +64,7 @@ export function CalendarRange({
   const initialMonth = useMemo(() => {
     if (parseMonth(defaultMonth)) return defaultMonth!.trim()
     if (currentRange.start) return currentRange.start.slice(0, 7)
-    if (parseIso(minDate)) return minDate!.slice(0, 7)
+    if (parseIso(minDate)) return minDate!.trim().slice(0, 7)
     return DEFAULT_MONTH
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -74,11 +74,13 @@ export function CalendarRange({
     ? (controlledMonth ? month! : innerMonth).trim()
     : DEFAULT_MONTH
 
-  const [hoveredIso, setHoveredIso] = useState<string | null>(null)
+  const previousMonth = addMonths(activeMonth, -1)
+  const nextMonth = addMonths(activeMonth, 1)
+  // Whichever input moved last owns the preview, independently of the tab stop.
+  const [previewAnchor, setPreviewAnchor] = useState<string | null>(null)
   const [focusedIso, setFocusedIso] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string>('')
+  const [attemptError, setNotice] = useState('')
 
-  const gridRef = useRef<HTMLDivElement>(null)
   const buttonMap = useRef(new Map<string, HTMLButtonElement>())
   const pendingFocusIso = useRef<string | null>(null)
 
@@ -96,6 +98,7 @@ export function CalendarRange({
   }, [disabledDates])
 
   function isDateBlocked(iso: string) {
+    if (!parseIso(iso)) return true
     if (minIso && iso < minIso) return true
     if (maxIso && iso > maxIso) return true
     return blockedSet.has(iso)
@@ -125,12 +128,15 @@ export function CalendarRange({
   }
 
   function setMonthValue(nextMonth: string) {
+    if (disabled || nextMonth === activeMonth || !parseMonth(nextMonth)) return
     if (!controlledMonth) setInnerMonth(nextMonth)
-    if (nextMonth !== activeMonth) onMonthChange?.(nextMonth)
+    onMonthChange?.(nextMonth)
   }
 
   function commitRange(next: DateRangeValue) {
     if (disabled) return
+    setNotice('')
+    setPreviewAnchor(null)
     const normalized = normalizeRange(next)
     if (!controlledValue) setInnerValue(normalized)
     onChange?.(normalized)
@@ -152,13 +158,25 @@ export function CalendarRange({
     return firstEnabled?.iso ?? allCells.find(c => c.inMonth)?.iso ?? allCells[0]?.iso ?? ''
   }, [rows, focusedIso, currentRange.start, minIso, maxIso, blockedSet])
 
+  // Compare the actual dates because hosts can pass a new array on every render.
+  const blockedKey = useMemo(() => [...blockedSet].sort().join(','), [blockedSet])
+  useLayoutEffect(() => {
+    setNotice('')
+    setPreviewAnchor(null)
+  }, [activeMonth, currentRange.start, currentRange.end, disabled, minIso, maxIso, safeMinDays, safeMaxDays, blockedKey])
+
   useLayoutEffect(() => {
     const target = pendingFocusIso.current
     if (!target) return
     pendingFocusIso.current = null
-    const btn = buttonMap.current.get(target)
-    if (btn) btn.focus()
-  }, [activeMonth, rows])
+    if (!disabled && target.slice(0, 7) === activeMonth) buttonMap.current.get(target)?.focus()
+  }, [activeMonth, disabled])
+
+  function previewDay(iso: string, blocked: boolean) {
+    if (!currentRange.start || currentRange.end) return
+    if (!blocked && previewAnchor !== iso) setNotice('')
+    setPreviewAnchor(blocked ? null : iso)
+  }
 
   function selectDay(iso: string) {
     if (disabled || isDateBlocked(iso)) return
@@ -172,27 +190,19 @@ export function CalendarRange({
         setNotice(issue)
         return
       }
-      setNotice('')
-      setHoveredIso(null)
       commitRange({ start: a, end: b })
       return
     }
 
     // Starting a new selection.
-    if (safeMaxDays === 1 || (safeMinDays === 1 && safeMaxDays === 1)) {
-      setNotice('')
-      commitRange({ start: iso, end: iso })
-      return
-    }
-    setNotice('')
-    commitRange({ start: iso, end: null })
+    commitRange({ start: iso, end: safeMaxDays === 1 ? iso : null })
   }
 
   function moveFocusTo(targetIso: string) {
     const parsed = parseIso(targetIso)
     if (!parsed) return
     const targetMonth = toMonthIso(parsed.year, parsed.month)
-    setFocusedIso(targetIso)
+    // Keep the current tab stop until a controlled month change is accepted.
     if (targetMonth !== activeMonth) {
       pendingFocusIso.current = targetIso
       setMonthValue(targetMonth)
@@ -223,8 +233,6 @@ export function CalendarRange({
       if (pm && pd) nextIso = clampDayInMonth(pm.year, pm.month, pd.day)
     } else if (event.key === 'Escape' && currentRange.start && !currentRange.end && !disabled) {
       event.preventDefault()
-      setNotice('')
-      setHoveredIso(null)
       commitRange({ start: null, end: null })
       return
     }
@@ -235,14 +243,13 @@ export function CalendarRange({
   }
 
   // Preview band when only start is chosen and user hovers or focuses another cell.
-  const previewAnchor = hoveredIso ?? (focusedIso && gridRef.current?.contains(document.activeElement) ? focusedIso : null)
   const previewRange = useMemo(() => {
     if (disabled || !currentRange.start || currentRange.end || !previewAnchor) return null
     if (isDateBlocked(previewAnchor)) return null
     const a = previewAnchor < currentRange.start ? previewAnchor : currentRange.start
     const b = previewAnchor < currentRange.start ? currentRange.start : previewAnchor
     const invalid = validateSpan(a, b) !== null
-    return { start: a, end: b, invalid }
+    return { start: a, end: b, invalid, days: diffDaysInclusive(a, b) }
   }, [disabled, currentRange.start, currentRange.end, previewAnchor, safeMinDays, safeMaxDays, minIso, maxIso, blockedSet])
 
   const spanDays = currentRange.start && currentRange.end
@@ -252,6 +259,10 @@ export function CalendarRange({
   const weekdays = weekStartsOn === 0 ? WEEKDAYS_SUN : WEEKDAYS_MON
   const hasSelection = Boolean(currentRange.start || currentRange.end)
 
+  const notice = disabled || !currentRange.start ? null : currentRange.end
+    ? validateSpan(currentRange.start, currentRange.end)
+    : attemptError
+
   const summaryText = disabled
     ? '日历当前已禁用'
     : notice
@@ -259,7 +270,9 @@ export function CalendarRange({
       : currentRange.start && currentRange.end
         ? `已选 ${formatShortDate(currentRange.start)} 至 ${formatShortDate(currentRange.end)}，共 ${spanDays} 天`
         : currentRange.start
-          ? `已选开始日期 ${formatShortDate(currentRange.start)}，请选择结束日期`
+          ? previewRange
+            ? `预览 ${formatShortDate(previewRange.start)} 至 ${formatShortDate(previewRange.end)}，共 ${previewRange.days} 天${previewRange.invalid ? '，不可选' : ''}`
+            : `已选开始日期 ${formatShortDate(currentRange.start)}，请选择结束日期`
           : '请点选或用方向键选择开始日期'
 
   return (
@@ -288,11 +301,7 @@ export function CalendarRange({
           type="button"
           className="cr-clear"
           disabled={disabled || !hasSelection}
-          onClick={() => {
-            setNotice('')
-            setHoveredIso(null)
-            commitRange({ start: null, end: null })
-          }}
+          onClick={() => commitRange({ start: null, end: null })}
         >
           清空
         </button>
@@ -303,12 +312,8 @@ export function CalendarRange({
           type="button"
           className="cr-nav-btn"
           aria-label="上个月"
-          disabled={disabled}
-          onClick={() => {
-            const nextMonth = addMonths(activeMonth, -1)
-            setFocusedIso(`${nextMonth}-01`)
-            setMonthValue(nextMonth)
-          }}
+          disabled={disabled || previousMonth === activeMonth}
+          onClick={() => setMonthValue(previousMonth)}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M15 6l-6 6 6 6" />
@@ -323,12 +328,8 @@ export function CalendarRange({
           type="button"
           className="cr-nav-btn"
           aria-label="下个月"
-          disabled={disabled}
-          onClick={() => {
-            const nextMonth = addMonths(activeMonth, 1)
-            setFocusedIso(`${nextMonth}-01`)
-            setMonthValue(nextMonth)
-          }}
+          disabled={disabled || nextMonth === activeMonth}
+          onClick={() => setMonthValue(nextMonth)}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M9 6l6 6-6 6" />
@@ -338,13 +339,18 @@ export function CalendarRange({
 
       <div className="cr-grid-scroll">
         <div
-          ref={gridRef}
           className="cr-grid"
           role="grid"
           aria-labelledby={titleId}
           aria-describedby={statusId}
           aria-multiselectable="true"
-          onMouseLeave={() => setHoveredIso(null)}
+          onMouseLeave={() => setPreviewAnchor(null)}
+          onBlur={event => {
+            if (event.currentTarget.contains(event.relatedTarget)) return
+            pendingFocusIso.current = null
+            setFocusedIso(null)
+            setPreviewAnchor(null)
+          }}
         >
           <div className="cr-weekdays" role="row">
             {weekdays.map(day => (
@@ -389,14 +395,20 @@ export function CalendarRange({
                   previewEnd && 'is-preview-end',
                 ].filter(Boolean).join(' ')
 
-                const ariaLabelParts = [formatShortDate(cell.iso)]
+                const ariaLabelParts = [formatShortDate(cell.iso) || cell.iso.replaceAll('-', '/')]
                 if (isStart) ariaLabelParts.push('开始日期')
                 if (isEnd) ariaLabelParts.push('结束日期')
                 if (!isStart && !isEnd && inCommittedRange) ariaLabelParts.push('区间内')
                 if (blocked && !disabled) ariaLabelParts.push('不可选')
 
                 return (
-                  <div key={cell.iso} className="cr-cell" role="gridcell" aria-selected={selected}>
+                  <div
+                    key={cell.iso}
+                    className="cr-cell"
+                    role="gridcell"
+                    aria-selected={selected}
+                    onMouseEnter={() => previewDay(cell.iso, blocked)}
+                  >
                     <button
                       ref={node => {
                         if (node) buttonMap.current.set(cell.iso, node)
@@ -405,14 +417,15 @@ export function CalendarRange({
                       type="button"
                       className={classes}
                       tabIndex={disabled ? -1 : cell.iso === tabTargetIso ? 0 : -1}
-                      disabled={disabled}
+                      disabled={disabled || !parseIso(cell.iso)}
                       aria-disabled={blocked || undefined}
                       aria-label={ariaLabelParts.join('，')}
                       aria-pressed={selected}
-                      onMouseEnter={() => {
-                        if (!blocked) setHoveredIso(cell.iso)
+                      onFocus={() => {
+                        pendingFocusIso.current = null
+                        setFocusedIso(cell.iso)
+                        previewDay(cell.iso, blocked)
                       }}
-                      onFocus={() => setFocusedIso(cell.iso)}
                       onClick={() => selectDay(cell.iso)}
                       onKeyDown={event => onCellKeyDown(event, cell.iso, colIdx)}
                     >
@@ -441,9 +454,11 @@ export function CalendarRange({
 }
 
 const DEMO_BLOCKED = ['2026-12-08', '2026-12-15', '2026-12-24'] as const
+const REFERENCE_DAY = '2027-01-07'
 
 const DEMO_PRESETS: readonly { id: string; label: string; range: DateRangeValue; month: string }[] = [
-  { id: 'week', label: '近 7 天', range: { start: '2026-12-16', end: '2026-12-22' }, month: '2026-12' },
+  { id: 'week', label: '近 7 天', range: { start: addDays(REFERENCE_DAY, -6), end: REFERENCE_DAY }, month: '2027-01' },
+  { id: 'fortnight', label: '近 14 天', range: { start: addDays(REFERENCE_DAY, -13), end: REFERENCE_DAY }, month: '2026-12' },
   { id: 'weekend', label: '周末短途', range: { start: '2026-12-19', end: '2026-12-20' }, month: '2026-12' },
   { id: 'cross', label: '跨月跨年', range: { start: '2026-12-29', end: '2027-01-03' }, month: '2026-12' },
 ]
@@ -474,6 +489,7 @@ export default function Demo() {
         />
 
         <div className="cr-demo-controls" aria-label="示例控制台">
+          <span className="cr-reference">示例参考日 {formatShortDate(REFERENCE_DAY)} · 含起止当天</span>
           <div className="cr-demo-group" role="group" aria-label="快捷区间">
             {DEMO_PRESETS.map(item => {
               const active = range.start === item.range.start && range.end === item.range.end
@@ -482,7 +498,7 @@ export default function Demo() {
                   key={item.id}
                   type="button"
                   aria-pressed={active}
-                  disabled={disabled}
+                  disabled={disabled || (limitSpan && item.id === 'fortnight')}
                   onClick={() => {
                     setRange(item.range)
                     setMonth(item.month)

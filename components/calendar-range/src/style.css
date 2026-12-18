@@ -6,6 +6,7 @@
   --cr-demo-btn-bg: #f6f8fb;
   --cr-demo-btn-hover: #e5ecf4;
   --cr-demo-accent: #1d57d6;
+  --cr-demo-accent-ink: #ffffff;
   display: grid;
   place-items: center;
   width: 100%;
@@ -47,6 +48,11 @@
   gap: 8px;
 }
 
+.swan-calendar-range-demo .cr-reference {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+
 .swan-calendar-range-demo .cr-demo-controls button {
   min-width: 44px;
   min-height: 44px;
@@ -65,7 +71,7 @@
 .swan-calendar-range-demo .cr-demo-controls button[aria-pressed="true"] {
   border-color: var(--cr-demo-accent);
   background: var(--cr-demo-accent);
-  color: #ffffff;
+  color: var(--cr-demo-accent-ink);
 }
 
 .swan-calendar-range-demo .cr-demo-controls button:disabled {
@@ -202,7 +208,8 @@
   font-weight: 600;
 }
 
-.swan-calendar-range .cr-clear:disabled {
+.swan-calendar-range .cr-clear:disabled,
+.swan-calendar-range .cr-nav-btn:disabled {
   opacity: 0.42;
 }
 
@@ -278,17 +285,16 @@
 
 .swan-calendar-range .cr-day:focus-visible {
   z-index: 2;
-  outline-offset: -2px;
+  outline-color: currentColor;
+  outline-offset: -4px;
 }
 
 .swan-calendar-range .cr-day.is-outside {
   color: var(--cr-muted);
-  opacity: 0.65;
 }
 
 .swan-calendar-range .cr-day.is-blocked {
   color: var(--cr-muted);
-  opacity: 0.42;
   text-decoration: line-through;
 }
 
@@ -368,7 +374,7 @@
   .swan-calendar-range .cr-nav-btn:not(:disabled):hover {
     background: var(--cr-btn-hover);
   }
-  .swan-calendar-range .cr-day:not(:disabled):not([aria-disabled="true"]):not(.is-start):not(.is-end):hover {
+  .swan-calendar-range .cr-day:not(:disabled, [aria-disabled="true"], .is-start, .is-end, .is-preview, .is-in-range):hover {
     background: var(--cr-btn-hover);
   }
 }
@@ -388,7 +394,8 @@
     --cr-demo-ink: #eef4fb;
     --cr-demo-btn-bg: #1a2838;
     --cr-demo-btn-hover: #25384e;
-    --cr-demo-accent: #3d7bff;
+    --cr-demo-accent: #8db8ff;
+    --cr-demo-accent-ink: #0a1e40;
   }
   .swan-calendar-range {
     --cr-paper: #141f2c;
@@ -397,8 +404,8 @@
     --cr-line: #2d3e52;
     --cr-soft: #1a2838;
     --cr-btn-hover: #25384e;
-    --cr-accent: #3d7bff;
-    --cr-accent-ink: #ffffff;
+    --cr-accent: #8db8ff;
+    --cr-accent-ink: #0a1e40;
     --cr-band: #1b3662;
     --cr-band-ink: #d9e7ff;
     --cr-preview: #182d50;

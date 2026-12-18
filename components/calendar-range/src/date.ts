@@ -52,14 +52,16 @@ export function addDays(iso: string, delta: number): string {
   const parts = parseIso(iso)
   if (!parts) return iso
   const d = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + delta))
-  return toIso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate())
+  const next = toIso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate())
+  return parseIso(next) ? next : iso
 }
 
 export function addMonths(monthIso: string, delta: number): string {
   const parts = parseMonth(monthIso)
   if (!parts) return monthIso
   const d = new Date(Date.UTC(parts.year, parts.month - 1 + delta, 1))
-  return toMonthIso(d.getUTCFullYear(), d.getUTCMonth() + 1)
+  const next = toMonthIso(d.getUTCFullYear(), d.getUTCMonth() + 1)
+  return parseMonth(next) ? next : monthIso
 }
 
 export function clampDayInMonth(year: number, month: number, day: number): string {
