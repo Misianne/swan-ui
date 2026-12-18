@@ -220,5 +220,13 @@ jobs:
           node tools/pilot/postgres/member-check.mjs
           node --test tools/pilot/postgres/recovery-drill.test.mjs
           node tools/pilot/postgres/recovery-drill.mjs
+          node --test tools/pilot/visibility/*.test.mjs tools/pilot/postgres/social-baseline.test.mjs
+          node tools/pilot/postgres/desk-check.mjs
+          node tools/pilot/postgres/social-check.mjs
+          node tools/pilot/postgres/studio-check.mjs
+          node tools/pilot/postgres/generation-check.mjs
+          node --test tools/pilot/ops-gate/*.test.mjs tools/pilot/runtime-gate/check.test.mjs tools/pilot/preview-gate/*.test.mjs
+          node tools/pilot/ops-gate/postgres.mjs
+          node tools/pilot/runtime-gate/cleanup.mjs
           node --test tools/pilot/site/*.test.mjs backend/services/compiler/studio-protocol.test.mjs backend/tools/fixture/studio-process.test.mjs
           node backend/tools/fixture/run.mjs --check-site

@@ -238,6 +238,35 @@
 .pm-badges .pm-actions {min-width:150px;justify-content:flex-end}
 .pm-cover {display:block;width:100%;max-height:155px;object-fit:contain;border-radius:12px;background:var(--muted)}
 .pm-prose {white-space:pre-line;overflow-wrap:anywhere}
+.pm-readonly-note {
+  display:flex;
+  align-items:flex-start;
+  gap:8px;
+  padding:11px 13px;
+  border:1px solid var(--ops-border);
+  border-radius:12px;
+  background:var(--ops-bg);
+  color:var(--ops-muted);
+  font-size:13px;
+  line-height:1.6;
+}
+.pm-readonly-note svg {flex:none;margin-top:3px}
+.pm-history {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:12px 14px;
+  border:1px solid var(--ops-border);
+  border-radius:12px;
+  background:var(--ops-bg);
+}
+.pm-history-title {font-size:12px;font-weight:580;color:var(--ops-muted)}
+.pm-history ol {display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
+.pm-history li {display:flex;flex-direction:column;gap:3px;font-size:13px}
+.pm-history li+li {padding-top:8px;border-top:1px solid var(--ops-border)}
+.pm-history li>span {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pm-history li strong {color:var(--ops-ink);font-weight:580}
+.pm-history li time {color:var(--ops-muted);font-size:12px}
 
 @media(max-width:1110px) {
   .pm-base {grid-template-columns:minmax(0,1fr);gap:var(--ops-gap)}

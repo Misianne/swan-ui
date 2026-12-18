@@ -15,7 +15,7 @@ node --test "tools/pilot/roadmap/*.test.mjs"
 
 ## 索引 v1
 
-[生成器](../../../tools/pilot/roadmap/contract.mjs) 读取 [routes 和 checkRoutes()](../../../tools/pilot/roadmap/routes.mjs)。当前 `counts` 由母清单计算，含 79 个 API 路径模板、3 个其他入口、146 个按路径计数的 action。路径、方法和 action 按字符排序，状态码按数值升序，UTF-8 编码，行尾为 LF。版本号标识索引格式。
+[生成器](../../../tools/pilot/roadmap/contract.mjs) 读取 [routes 和 checkRoutes()](../../../tools/pilot/roadmap/routes.mjs)。当前 `counts` 由母清单计算，含 79 个 API 路径模板、3 个其他入口、148 个按路径计数的 action。路径、方法和 action 按字符排序，状态码按数值升序，UTF-8 编码，行尾为 LF。版本号标识索引格式。
 
 - `auth` 保留原权限栏。后台的 `permissions` 按方法列出[权限函数](../../../prototype/src/ops-roles.mjs)的默认结果，`actionPermissions` 只列 PATCH 例外。会话、归属、额外角色检查及演示开关等条件见母清单。
 - `statuses` 只含表中已记录的状态，可能包含不支持的方法返回值。通用错误、按方法区分的正文和业务条件需另行验证。`module` 沿用清单的模块名。

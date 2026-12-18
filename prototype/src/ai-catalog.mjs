@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { collection, entryPath } from '../../liquid-glass/src/site/collection/catalog.ts'
@@ -34,6 +35,7 @@ const normalize = value => value.normalize('NFKC').toLowerCase().replace(/[\s_./
 const granted = work => work?.ai===true && !work.price && !work.hidden &&
   (work.origin==='original'||work.origin==='remix') && work.license!=='reference' && licenses.includes(work.license)
 const words = values => normalize(values.filter(Boolean).join(' '))
+const sha256 = value => createHash('sha256').update(value).digest('hex')
 const local = (value, locale) => typeof value === 'string' ? value : value[locale] ?? value.en
 
 // Imported titles stay in the author's language. Add common search terms to
@@ -240,7 +242,7 @@ export function createAICatalog({ library, motion, publication, site = join(impo
       const items = results.slice(start, start + number(limit, 8, 50)).map(row => summary(row, language(locale)))
       return { total:results.length, items }
     },
-    get({ id, locale='zh', file, offset=0, limit=12000, origin, attachment=false }={}) {
+    get({ id, locale='zh', file, offset=0, limit=12000, origin, attachment=false, manifest=false }={}) {
       refresh()
       const row = rows.get(id)
       if (!row || (publication && !publication.visible(id))) return
@@ -250,7 +252,7 @@ export function createAICatalog({ library, motion, publication, site = join(impo
       // Neither an ID nor a file argument is ever used as a filesystem path.
       let files = new Map()
       const { entry } = row
-      let meta
+      let meta, edition
       if (row.source === 'glass') {
         const key=JSON.stringify([id,lang,origin])
         const cached=registries.get(key)
@@ -265,6 +267,7 @@ export function createAICatalog({ library, motion, publication, site = join(impo
       } else if (entry?.kind === 'creator') {
         const work=publication.creation(id)
         if (!granted(work)) return
+        edition=work.published
         const project=work.format==='code' && readProject(work.code)
         if (project) {
           const main=project.files.find(f=>f.path===project.entry)
@@ -321,6 +324,18 @@ export function createAICatalog({ library, motion, publication, site = join(impo
       const text = typeof selected === 'function' ? selected() : selected
       if (typeof text !== 'string') return
       if (attachment) return { file:name,content:text }
+      // Only a client preparing an export needs the entire authorized file set.
+      // Ordinary item and MCP reads keep lazy HTML access and their original shape.
+      if (manifest) {
+        const fileSha256 = []
+        for (const [path, value] of files) {
+          const body = path === name ? text : typeof value === 'function' ? value() : value
+          if (typeof body !== 'string') return
+          fileSha256.push(sha256(body))
+        }
+        const manifestSha256 = sha256(JSON.stringify([result, meta, edition, [...files.keys()], fileSha256]))
+        Object.assign(result, { fileSha256, manifestSha256 })
+      }
       const start = number(offset, 0, text.length)
       const content = text.slice(start, start + number(limit, 12000, 50000))
       return { ...result, ...meta, files:[...files.keys()], file:name, content, offset:start, total:text.length }

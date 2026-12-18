@@ -1,5 +1,5 @@
 import { Link, useHydrated, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowLeft02Icon, ArrowUpRight01Icon, ComputerIcon, SmartPhone01Icon } from '@hugeicons/core-free-icons'
 import { GlassButton, GlassTabs } from '@/components/liquid-glass'
@@ -9,16 +9,18 @@ import { column } from '../chrome'
 import { usePublication } from '../publication'
 import { CodeBlock, InstallCommand } from '../code'
 import { localeParam, type Locale } from '../i18n'
-import { sitesLabel, UI } from '../ui'
+import { UI } from '../ui'
 import { Related } from './related'
 import { EntryCards } from './cards'
 import { GlassCredit } from './glass-credit'
 import { collection, sectionOf, type Entry } from './catalog'
 import { CommunityPreview } from './community-preview'
 import { communityCode } from './community-code'
-import { labels } from './labels'
+import { collectionCard, labels } from './labels'
+import { ShareHead } from '../share-head'
 import { ScenePreview } from './scene-preview'
 import { DevicePreview } from './device-preview'
+import { SitesReturn } from './site-return'
 import './collection.css'
 
 type Props = { entry: Entry; locale: Locale }
@@ -37,11 +39,6 @@ function linked(entry: Entry, hidden: ReadonlySet<string>) {
     if (entry.kind === 'community') return e.slug === entry.sample.scene
     return entry.kind === 'glass' && e.scene.related.includes(entry.slug)
   })
-}
-
-function summary(entry: Entry, locale: Locale) {
-  if (entry.kind === 'glass') return entry.doc.description[locale]
-  return (entry.kind === 'scene' ? entry.scene : entry.sample).summary[locale]
 }
 
 function Flow({ entry, locale }: { entry: Extract<Entry, { kind: 'scene' }>; locale: Locale }) {
@@ -83,6 +80,7 @@ function Playground({ entry, locale }: { entry: Exclude<Entry, {kind: 'scene'}>;
   }
   const [actual, setActual] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
+  const restoreWideFocus = useRef(false)
   useEffect(() => {
     const compact = window.matchMedia('(max-width: 570px)')
     const reset = () => {
@@ -101,6 +99,17 @@ function Playground({ entry, locale }: { entry: Exclude<Entry, {kind: 'scene'}>;
       target.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
     }
   }, [phone, mode, actual])
+  useLayoutEffect(() => {
+    if (phone || !restoreWideFocus.current) return
+    restoreWideFocus.current = false
+    if (!wide || mode !== 'preview' || typeof document === 'undefined') return
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    const control = stage.current?.querySelector<HTMLElement>('.sw-width [role="radio"][aria-checked="true"], .sw-width [aria-checked="true"], .sw-width [role="radio"]')
+    if (control && control.offsetWidth > 0 && control.offsetHeight > 0) {
+      control.focus({ preventScroll: true })
+    }
+  }, [phone, wide, mode])
   const t = labels(locale)
   const terms = UI[locale].code
   const demo = entry.kind === 'glass' ? DEMOS[entry.doc.hero!] : null
@@ -136,7 +145,7 @@ function Playground({ entry, locale }: { entry: Exclude<Entry, {kind: 'scene'}>;
         </div>
         {phone && <DevicePreview key={locale + entry.id} locale={locale} kind={entry.kind}
           demo={entry.kind === 'glass' ? entry.doc.hero! : entry.slug}
-          title={entry.title[locale] + ' · ' + t.phone} onExit={() => setPhone(false)} />}
+          title={entry.title[locale] + ' · ' + t.phone} onExit={restore => { restoreWideFocus.current = !!restore; setPhone(false) }} />}
       </div>
       {mode === 'code' && <div className="sw-code"><CodeBlock code={source} locale={locale} bare /></div>}
     </div>
@@ -162,24 +171,29 @@ export function Detail({ entry, locale }: Props) {
   const fromSites = useLocation({ select: location => location.state.fromSites })
   const backToSites = hydrated && fromSites && entry.kind === 'community'
   const section = sectionOf(entry)
-  const { hidden } = usePublication()
+  const { hidden, revision } = usePublication()
+  const card = collectionCard(section, locale, entry)
+  const available = !hidden.has(entry.id) && (!hydrated || revision !== undefined)
   const related = linked(entry, hidden)
   const ideas = related.filter(e => e.kind === 'scene')
   const components = related.filter(e => e.kind !== 'scene').reverse()
   return <main className={column + ' sw-detail'} data-unlisted={hidden.has(entry.id) || undefined}>
+    <ShareHead value={available ? card : collectionCard(section, locale)} locale={locale} unlisted={hidden.has(entry.id)} />
     <div className="sw-content">
-      <Link className="sw-link" to={backToSites ? '/{-$locale}/sites' : section === 'components' ? '/{-$locale}/components' : '/{-$locale}/inspiration'}
-        params={{ locale: localeParam(locale) }}
-        onClick={e => {
-          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
-          const previous = router.latestLocation.state
-          if ((backToSites || previous.fromGallery === section) && router.history.canGoBack()) {
-            e.preventDefault()
-            router.history.back()
-          }
-        }}>
-        <HugeiconsIcon icon={ArrowLeft02Icon} size={16} />{backToSites ? sitesLabel[locale] : t[section]}
-      </Link>
+      {backToSites ? <SitesReturn locale={locale} /> : (
+        <Link className="sw-link" to={section === 'components' ? '/{-$locale}/components' : '/{-$locale}/inspiration'}
+          params={{ locale: localeParam(locale) }}
+          onClick={e => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+            const previous = router.latestLocation.state
+            if (previous.fromGallery === section && router.history.canGoBack()) {
+              e.preventDefault()
+              router.history.back()
+            }
+          }}>
+          <HugeiconsIcon icon={ArrowLeft02Icon} size={16} />{t[section]}
+        </Link>
+      )}
       {hidden.has(entry.id) ? <p role="status" className="sw-none">{t.unlisted}</p> : <>
         <header>
           <div className="sw-heading">
@@ -189,7 +203,7 @@ export function Detail({ entry, locale }: Props) {
           </div>
           {entry.kind === 'glass' ? <GlassCredit locale={locale} /> :
             <p className="sw-author">{entry.kind === 'community' ? entry.sample.author + ' · ' + entry.sample.license : t[entry.scene.platform]}</p>}
-          <p className="sw-desc">{summary(entry, locale)}</p>
+          <p className="sw-desc">{card.description}</p>
         </header>
         {entry.kind === 'scene' ? <Flow entry={entry} locale={locale} /> : <Playground entry={entry} locale={locale} />}
         <Related key={entry.id} id={entry.id} locale={locale} fallback={<>

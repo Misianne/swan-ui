@@ -1,6 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Toolbar } from '@ui-sdk/react/toolbar'
-import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from '@/components/liquid-glass'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Popover } from 'radix-ui'
 import { localizedPath, PACKAGE_MANAGERS, PM_KEY, type PackageManager } from '../i18n'
 import { measure } from '../activity'
@@ -50,43 +48,27 @@ function manager():PackageManager {
     return PACKAGE_MANAGERS.find(p=>p===v)??'npm'
   }catch{return 'npm'}
 }
-// One body of glass for the commands that sit together: the file toolbar, and a
-// stacked one for the delivery commands. A row is never its own lens.
-function FileActions({grouped,label,vertical,children}:{grouped?:boolean;label:string;vertical?:boolean;children:ReactNode}){
-  const orientation=vertical?'vertical':'horizontal'
-  const group=<GlassButtonGroup orientation={orientation} aria-label={label} size="sm"
-    className={'ah-actions '+(vertical?'ah-commands ':'')+'bg-surface text-foreground dark:bg-neutral-800'}>
-    {children}
-  </GlassButtonGroup>
-  // A grouped trigger's context crosses the portal. The glass body becomes a
-  // ToolbarGroup, so the enclosing toolbar must own its orientation and focus.
-  return grouped?<Toolbar orientation={orientation} aria-label={label}>{group}</Toolbar>:group
-}
 // Rows disabled while a request runs stay out of the arrow keys and Home/End.
-const disabled=':disabled,[aria-disabled=true]'
-const actions=`:is(.ah-command,.ah-option,.ah-icon):not(${disabled}),a[href]`
-// The panel walks its own rows in the capture phase: a glass toolbar's roving
-// focus would otherwise move onto a disabled item before this runs.
+const actions=':is(.ah-option,.ah-icon):not(:disabled,[aria-disabled=true]),a[href]'
 function keyboard(e:KeyboardEvent) {
   if(e.defaultPrevented||!(e.target instanceof HTMLElement)||e.target instanceof HTMLTextAreaElement||e.ctrlKey||e.metaKey||e.altKey)return
-  // The SDK keeps disabled buttons focusable. Let it move along the file
-  // toolbar only while its commands are available.
-  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
-    if(e.target.matches(disabled)){e.preventDefault();e.stopPropagation()}
-    return
-  }
-  if(e.key!=='ArrowUp'&&e.key!=='ArrowDown'&&e.key!=='Home'&&e.key!=='End')return
-  const buttons=[...e.currentTarget.querySelectorAll<HTMLElement>(actions)]
+  // Left and right stay within the file row. Up and down traverse the panel.
+  const horizontal=e.key==='ArrowLeft'||e.key==='ArrowRight'
+  if(!horizontal&&e.key!=='ArrowUp'&&e.key!=='ArrowDown'&&e.key!=='Home'&&e.key!=='End')return
+  const scope=horizontal?e.target.closest('.ah-actions'):e.currentTarget
+  if(!scope)return
+  const buttons=[...scope.querySelectorAll<HTMLElement>(actions)]
   e.preventDefault()
   e.stopPropagation()
   const total=buttons.length
   if(!total)return
   const i=buttons.indexOf(document.activeElement as HTMLElement)
-  const next=e.key==='ArrowDown'?(i+1)%total:e.key==='ArrowUp'?(i<=0?total-1:i-1):e.key==='Home'?0:total-1
+  const next=e.key==='Home'?0:e.key==='End'?total-1:
+    e.key==='ArrowDown'||e.key==='ArrowRight'?(i+1)%total:i<=0?total-1:i-1
   buttons[next]?.focus()
 }
 
-export function Panel({id,title,locale,image,example,anchor,quick,interactive,done,panelId,initialFocus,grouped}:PanelProps) {
+export function Panel({id,title,locale,image,example,anchor,quick,interactive,done,panelId,initialFocus}:PanelProps) {
   const t=words(locale)
   const ref=useRef<HTMLDivElement>(null),manualRef=useRef<HTMLTextAreaElement>(null)
   const refocus=useRef(true)
@@ -203,7 +185,7 @@ export function Panel({id,title,locale,image,example,anchor,quick,interactive,do
         signal.throwIfAborted()
         if(key==='save'){
           saveLocal(current)
-          focusRow('.ah-commands [data-saved]')
+          focusRow('.ah-command[data-saved]')
         } else if(key==='copy'){
           await text(prompt(current,locale,location.origin,tool,example),tool?clients[tool].name:'',signal,true)
         } else if(key==='cli'){
@@ -257,46 +239,39 @@ export function Panel({id,title,locale,image,example,anchor,quick,interactive,do
           {issue&&<div className="ah-notice" role="alert">{issue}</div>}
           {manual?<><p className="ah-notice">{t.manual}</p>
             <textarea rows={7} aria-label={t.manual} readOnly ref={manualRef} onFocus={e=>e.currentTarget.select()} value={manual}/>
-            <FileActions label={t.all} grouped={grouped} vertical>
-              <GlassButtonGroupItem className="ah-command" onClick={()=>manualRef.current?.select()}><Glyph name="copy"/>{t.all}</GlassButtonGroupItem>
-            </FileActions></>:
-          photo?<FileActions label={t.saveImage} grouped={grouped} vertical>
-              <GlassButtonGroupItem className="ah-command" onClick={()=>{download(photo,'swan-preview.png');done()}}><Glyph name="download"/>{t.saveImage}</GlassButtonGroupItem>
-            </FileActions>:
-          !item?issue?<FileActions label={t.retry} grouped={grouped} vertical>
-              <GlassButtonGroupItem className="ah-command" onClick={reset}><Glyph name="retry"/>{t.retry}</GlassButtonGroupItem>
-            </FileActions>:<p role="status" className="ah-notice">{t.pending}</p>:
+            <button type="button" className="ah-option ah-command" onClick={()=>manualRef.current?.select()}><Glyph name="copy"/>{t.all}</button></>:
+          photo?<button type="button" className="ah-option ah-command" onClick={()=>{download(photo,'swan-preview.png');done()}}>
+            <Glyph name="download"/>{t.saveImage}
+          </button>:
+          !item?issue?<button type="button" className="ah-option ah-command" onClick={reset}><Glyph name="retry"/>{t.retry}</button>:
+            <p role="status" className="ah-notice">{t.pending}</p>:
           files?<>{item.files.map(f=><button type="button" className="ah-option ah-filename"
             key={f} data-current={path===f||undefined} aria-pressed={path===f} onClick={()=>pick(f)}>
             <Glyph name="file"/><bdi>{f}</bdi>{path===f&&<Glyph name="check" size={15}/>}</button>)}</>:
           <>
-            <FileActions label={title} grouped={grouped} vertical>
-              <GlassButtonGroupItem className="ah-command" disabled={busy} onClick={()=>void act('copy')}>
-                <Glyph name="copy"/>{t.quick}
-              </GlassButtonGroupItem>
-              <GlassButtonGroupSeparator/>
-              <GlassButtonGroupItem className="ah-command" data-saved={saved||undefined} disabled={busy} onClick={()=>void act('save')}>
-                <Glyph name={saved?'check':'save'}/>{t.saveLibrary}
-              </GlassButtonGroupItem>
-              {image&&<><GlassButtonGroupSeparator/>
-                <GlassButtonGroupItem className="ah-command" disabled={busy} onClick={()=>void act('image')}>
-                  <Glyph name="photo"/>{t.image}
-                </GlassButtonGroupItem></>}
-              {code&&<><GlassButtonGroupSeparator/>
-                <GlassButtonGroupItem className="ah-command" disabled={busy} title={code} onClick={()=>void act('cli')}>
-                  <Glyph name="cli"/>{registry(item)?t.installer:t.cli}
-                </GlassButtonGroupItem></>}
-            </FileActions>
+            <button type="button" className="ah-option ah-command" disabled={busy} onClick={()=>void act('copy')}>
+              <Glyph name="copy"/>{t.quick}
+            </button>
+            <button type="button" className="ah-option ah-command" data-saved={saved||undefined} disabled={busy} onClick={()=>void act('save')}>
+              <Glyph name={saved?'check':'save'}/>{t.saveLibrary}
+            </button>
+            {image&&<button type="button" className="ah-option ah-command" disabled={busy} onClick={()=>void act('image')}>
+              <Glyph name="photo"/>{t.image}
+            </button>}
+            {code&&<button type="button" className="ah-option ah-command" disabled={busy} title={code} onClick={()=>void act('cli')}>
+              <Glyph name="cli"/>{registry(item)?t.installer:t.cli}
+            </button>}
             {saved&&!issue&&<div className="ah-saved" role="status">{t.savedLibrary}</div>}
             {item.sourceAvailable===false?<p className="ah-foot">{t.noSource}</p>:
-              <FileActions label={t.files} grouped={grouped}>
-                <GlassButtonGroupItem title={t.copy+' · '+path} aria-label={t.copy+' · '+path} className="ah-option"
-                  disabled={busy} onClick={()=>void act('file')}><Glyph name="code"/><bdi>{current}</bdi></GlassButtonGroupItem>
-                {list&&<GlassButtonGroupItem data-swan-hint={t.choose} aria-label={t.choose} className="ah-icon" disabled={busy} onClick={()=>pick()}>{item.files.length}<Glyph name="arrow" size={13}/></GlassButtonGroupItem>}
-                <GlassButtonGroupSeparator/>
-                <GlassButtonGroupItem data-swan-hint={t.download} aria-label={t.download} className="ah-icon" disabled={busy}
-                  onClick={()=>void act('download')}><Glyph name="download" size={16}/></GlassButtonGroupItem>
-              </FileActions>}
+              <div className="ah-actions" role="group" aria-label={t.files}>
+                <button type="button" title={t.copy+' · '+path} aria-label={t.copy+' · '+path} className="ah-option"
+                  disabled={busy} onClick={()=>void act('file')}><Glyph name="code"/><bdi>{current}</bdi></button>
+                {list&&<button type="button" data-swan-hint={t.choose} aria-label={t.choose} className="ah-icon" disabled={busy} onClick={()=>pick()}>
+                  {item.files.length}<Glyph name="arrow" size={13}/>
+                </button>}
+                <button type="button" data-swan-hint={t.download} aria-label={t.download} className="ah-icon" disabled={busy}
+                  onClick={()=>void act('download')}><Glyph name="download" size={16}/></button>
+              </div>}
             <div className="ah-divider">{t.copyFor}</div>
             {targets.map(tool=><button key={tool} type="button" className="ah-option ah-tool" disabled={busy} onClick={()=>void act('copy',tool)}>
               <Mark tool={tool}/>{clients[tool].name}

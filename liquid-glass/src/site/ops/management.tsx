@@ -20,18 +20,21 @@ export function useDesk<T>(props:Management,part:string,params=''){
   const {data,failed,retry}=useData<T>(url+params,props.refresh)
   const [busy,set]=useState(false)
   const [error,show]=useState('')
+  const mounted=useRef(false)
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false}},[])
   const submit=async(body:object|(()=>Promise<object>),label:string,done?:()=>void)=>{
     if(busy)return
     set(true);show('')
     try{
       const v=typeof body==='function'?await body():body
+      if(!mounted.current)return
       const result=await api<{added?:number;duplicates?:number}>(url,v,props.account)
+      if(!mounted.current)return
       props.notify(result.added!==undefined?'新增 '+result.added+' 项，跳过 '+result.duplicates+' 项重复内容':label)
       props.changed()
       done?.()
     } catch(e){
       show(e instanceof ApiIssue?e.message:'操作未完成，请检查文件格式或稍后重试。')
-      if(e instanceof ApiIssue&&[401,403].includes(e.status))window.dispatchEvent(new Event('swan-role-check'))
     }finally{set(false)}
   }
   return {data,failed,busy,error,clear:()=>show(''),submit,retry,

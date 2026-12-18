@@ -10,7 +10,7 @@ import { Dialog } from './preview'
 import { words } from './words'
 
 type Modal = {action:'clear'|'rename'|'deleteFolder'|'newFolder'|'file';id?:string}
-type Props = {desk:Desk;recent:boolean;locale:Locale;pending:boolean;patch:(payload:Record<string,unknown>)=>Promise<boolean>}
+type Props = {desk:Desk;recent:boolean;locale:Locale;pending:boolean;suspended?:boolean;patch:(payload:Record<string,unknown>)=>Promise<boolean>}
 function dayOf(timestamp:number) {
   const d=new Date(timestamp)
   return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000
@@ -66,7 +66,7 @@ const LibraryCard = memo(function LibraryCard({item,locale,t,recent,time,clock,s
   </div>}/>
 })
 
-export function Library({desk,recent,locale,patch,pending}:Props) {
+export function Library({desk,recent,locale,patch,pending,suspended}:Props) {
   const t=useMemo(()=>words(locale),[locale])
   const [kind,filter]=useState<Filter>('all')
   const [q,query]=useState('')
@@ -169,6 +169,8 @@ export function Library({desk,recent,locale,patch,pending}:Props) {
       }
     }
   },[pending,patch,dialog,choose,locale,t.failed])
+  // Keep the draft in this account's component, but remove all private DOM and dialogs.
+  if(suspended)return null
   const changed=!!q||kind!=='all'||!!active
   return <section className="ws-collection" aria-label={recent?t.recent:t.saved}>
     {!recent&&<div className="ws-folders" onPointerDownCapture={beginFolderDrag} onPointerUpCapture={endFolderDrag}>

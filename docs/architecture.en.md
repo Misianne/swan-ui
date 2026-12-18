@@ -29,7 +29,7 @@ flowchart TB
   F --> B["Sandboxed browser iframe"]
 ```
 
-The [frontend build](../liquid-glass/vite.config.ts) prerenders HTML for the browser to hydrate. The [Node entry point](../prototype/server.mjs) provides runtime services. At this revision the [route inventory](pilot/53.md) covers **79 API templates, 3 other entry points and 146 actions**. Recalculate the totals with the commands below after changing dispatch.
+The [frontend build](../liquid-glass/vite.config.ts) prerenders HTML for the browser to hydrate. The [Node entry point](../prototype/server.mjs) provides runtime services. At this revision the [route inventory](pilot/53.md) covers **79 API templates, 3 other entry points and 148 actions**. Recalculate the totals with the commands below after changing dispatch.
 
 ## Where to start
 

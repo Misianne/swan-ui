@@ -16,6 +16,12 @@ export const Route = createRootRoute({
     const pathname = matches.at(-1)?.pathname ?? '/'
     const locale = localeFromParam(pathname.split('/')[1]) ?? 'zh'
     const missing = matches.some((match) => match.status === 'notFound' || match._notFound)
+    // These pages own the complete sharing card, including any updates when
+    // the publication check or the requested public profile resolves.
+    const pageCard = !missing && matches.some(match => [
+      '/{-$locale}/community', '/{-$locale}/sites',
+      '/{-$locale}/components/$slug', '/{-$locale}/inspiration/$slug',
+    ].includes(match.routeId))
     return {
       meta: [
         { charSet: 'utf-8' },
@@ -23,11 +29,11 @@ export const Route = createRootRoute({
         // The browser's bars take the page's background (--background); a theme chosen on the site rewrites both (theme.ts, head-script.ts).
         { name: 'theme-color', content: '#fbfbfc', media: '(prefers-color-scheme: light)' },
         { name: 'theme-color', content: '#08090a', media: '(prefers-color-scheme: dark)' },
-        { title: missing ? UI[locale].notFound.title + ' — ' + brand(locale) : '天鹅 UI' },
+        ...(!pageCard ? [{ title: missing ? UI[locale].notFound.title + ' — ' + brand(locale) : '天鹅 UI' }] : []),
         ...(missing ? [{ name: 'robots', content: 'noindex' }] : []),
         { property: 'og:site_name', content: '天鹅 UI · Swan UI' },
         { property: 'og:type', content: 'website' },
-        { name: 'twitter:card', content: 'summary' },
+        ...(!pageCard ? [{ name: 'twitter:card', content: 'summary' }] : []),
       ],
       links: [
         { rel: 'icon', href: '/favicon.ico', sizes: '32x32' },

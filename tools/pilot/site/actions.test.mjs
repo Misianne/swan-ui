@@ -32,9 +32,11 @@ test('the demo and owner are rechecked before dispatching exercises', async t=>{
   }
 })
 
-test('all 146 (method, route, action) results need a denial and a separate success',()=>{
+test('all 148 (method, route, action) results need a denial and a separate success',()=>{
   const plan=actionPlan(ledger), keys=new Set(plan.keys())
-  assert.deepEqual(coverage(plan,keys,keys),{denied:146,succeeded:146,routes:23})
+  assert.deepEqual(coverage(plan,keys,keys),{denied:148,succeeded:148,routes:23})
+  assert.equal(plan.get('/api/admin/member temporary').denied, 401)
+  assert.equal(plan.get('/api/reset temporary').denied, 410)
   const denied=new Set(keys), successful=new Set(keys)
   denied.delete('/api/desk save')
   successful.delete('/api/studio save')

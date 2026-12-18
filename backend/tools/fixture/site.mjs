@@ -88,6 +88,8 @@ export async function startSite(writer, actionChecks = false) {
         if (actionChecks) {
           const { verifyPages } = await import('../../../tools/pilot/site/pages.mjs');
           await verifyPages(site, upstream);
+          const { verifyRuntime } = await import('../../../tools/pilot/runtime-gate/site.mjs');
+          await verifyRuntime(site, upstream);
           const { verifyRoutes } = await import('../../../tools/pilot/site/routes.mjs');
           await verifyRoutes({ site, upstream, verifySession: () => session(site) });
           const { verifyStudio } = await import('../../../tools/pilot/site/studio.mjs');

@@ -54,6 +54,11 @@
 .wl-source .wl-filebar{flex-wrap:wrap;gap:0 12px;padding-block:4px}
 .wl-source .wl-files{flex-basis:min(100%,230px)}
 .wl-source pre{margin:0;max-width:100%;overflow:auto;overscroll-behavior-inline:contain;tab-size:2;font-family:var(--font-mono)}
+@media(min-width:621px) and (pointer:fine){
+  :is(.wl-pad,.wl-source)>.wl-filebar{min-height:36px}
+  :is(.wl-pad,.wl-source)>.wl-filebar .wl-file{min-height:32px;padding-block:5px}
+  .wl-toolbar .wl-capture[data-glass-host]{min-height:32px;padding-inline:10px}
+}
 @container wl-source (max-width:360px){
   .wl-source .wl-download svg{display:none}
   .wl-source .wl-tools button{font-size:12px;padding-inline:6px}

@@ -47,6 +47,12 @@ export function Platform(props:Management){
   const menu=groups.flatMap(group=>group.items)
   const current=menu.find(([key])=>part===key)??menu[0]
   const tab=current?.[0]??'today'
+  useEffect(()=>{
+    if (!current || part===tab || location.hash.split('/')[1]!==part) return
+    history.replaceState(history.state,'','#manage/'+tab)
+    change(tab)
+    props.notify('当前身份无法访问原栏目，已返回'+current[1]+'。')
+  },[part,tab,current,props.notify])
   return <section className="pm-base">
     <div className="pm-sidebar">
       <div className="pm-title">

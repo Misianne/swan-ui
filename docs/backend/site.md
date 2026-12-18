@@ -29,7 +29,7 @@ node backend/tools/fixture/run.mjs --site
 | 测试 | 实际验证 | 仍需单独证明 |
 | --- | --- | --- |
 | [接口](../../tools/pilot/site/routes.mjs) | 82 个模板，119 个路径与方法组合。81 个 GET/HEAD、36 个无身份空请求的拒绝、MCP 只读调用和合成会话注销。另核对 82 个 OPTIONS、CLI 搜索与文件读取 | 动作另计。回放生产流量和业务写入切换均未纳入 |
-| [业务动作](../../tools/pilot/site/actions.mjs) | 23 条路径的 146 个动作逐项核对成功和拒绝。结果按路径和动作去重，缺失即失败 | 角色和状态的全部组合、每个失败分支、跨库故障、真实外部交付 |
+| [业务动作](../../tools/pilot/site/actions.mjs) | 23 条路径的 148 个动作逐项核对成功和拒绝。结果按路径和动作去重，缺失即失败 | 角色和状态的全部组合、每个失败分支、跨库故障、真实外部交付 |
 | [页面](../../tools/pilot/site/pages.mjs) | 4 类入口，14 个样本逐一对照 GET 和 HEAD，覆盖预渲染、机器文档、分享元数据和文件跳转 | 所有内容、所有实际浏览器和真实 CDN |
 | [分发](../../backend/apps/api/internal/sitebridge/bridge_test.go) | 限定请求头、演示身份、字节范围、重定向、并发和连接失败不重放写入 | 生产流量、TLS、真实身份和外部代理 |
 | [目录](../../backend/apps/api/internal/sitegallery/handler_test.go) | 已审核公开字段、排序、并发版本冲突、压缩、交付前撤权 | 生产目录导入、规模与服务目标 |
@@ -42,12 +42,14 @@ node backend/tools/fixture/run.mjs --site
 
 `--site` 只供交互体验。`--check-site` 独立创建一次性演练站并自行退出，不接受地址或个人资料。清单的 `site.tasks` 对应前者，`site.checkTasks` 对应后者。
 
-1. [请求清单](../../tools/pilot/site/actions.mjs)依据路径、写入方法及动作名计数。141 个会员与后台动作在没有会话时返回 401，5 个找回或恢复动作在缺少必需参数时返回 400。拒绝检查发生在业务执行之前，单独的成功测试会补齐所需身份和参数。
+1. [请求清单](../../tools/pilot/site/actions.mjs)依据路径、写入方法及动作名计数。142 个会员与后台动作在没有会话时返回 401，5 个找回或恢复动作在缺少必需参数时返回 400，临时改密缺少有效授权时返回 410。拒绝检查发生在业务执行之前，单独的成功测试会补齐所需身份和参数。
 2. [投稿](../../tools/pilot/site/publication-actions.mjs)检查从草稿到公开与撤下的过程，对照 Go 目录、作者页和访客详情。[项目板](../../tools/pilot/site/board-actions.mjs)核对越权、过期修改和分享撤销。[工单](../../tools/pilot/site/feedback-actions.mjs)检查跨账号隔离和通知。[账号](../../tools/pilot/site/account-actions.mjs)核对复原、密码变更和旧会话失效。
 3. [交易演练](../../tools/pilot/site/commerce-actions.mjs)只用新建的模拟订单、优惠、退款和结算记录。[生成](../../tools/pilot/site/generation-actions.mjs)用固定本地转换。[站点操作](../../tools/pilot/site/operations-actions.mjs)使用模拟邮件、停用的 SMTP 和固定的目录样本。不向外部发信、抓取目录、调用模型或付费。两种联调站都不向外同步目录。
 4. 每个动作至少一次成功和一次拒绝。成功检查只说明该组样本通过。全站写入仍由 Node 与 SQLite 独占，没有向两套写入服务重发请求。退出后丢弃临时账号和作品，不接触本机其他站点。
 
 ## 浏览器复查
+
+**临时密码与找回**。在隔离演示站打开 `/admin#users`，选一位普通合成成员，进入「安全 → 直接重置密码」。确认后用另一个访客窗口打开首页，输入该成员的用户名和本次显示的临时密码。必须先保存新密码，然后重新登录。这个流程会撤销之前的登录、验证码和恢复凭据。请勿记录任何密码。仅本机独立演示使用约定值，非演示环境要求复核站长密码并每次随机签发。有效期 15 分钟，最多尝试 5 次，兑换后改密时间最多 5 分钟且不超过原截止时间。重启后未用凭据失效。详见[维护步骤](../../deploy/会员与账户.md)。
 
 另需 Python 和 Playwright 的 Chromium。依赖装好后可离线运行，脚本会单独启动临时站点并在结束后关闭。它不连接手动打开的地址。
 
@@ -59,6 +61,8 @@ python -B -X utf8 -u tools/pilot/site/verify-wallet.py
 python -B -X utf8 -u tools/pilot/site/verify-catalog-start.py
 python -B -X utf8 -u tools/pilot/site/verify-hover.py --browser chromium
 python -B -X utf8 -u tools/pilot/site/verify-session.py --browser chromium
+python -B -X utf8 -u tools/pilot/site/verify-recovery.py
+python -B -X utf8 -u tools/pilot/site/verify-temporary.py
 ```
 
 **组件库首屏**　`verify-catalog-start.py` 会在 390px 暗色和 1440px 亮色窗口暂缓首轮空闲回调。在此期间拖动排序、移出按钮再松手、打开菜单，随后恢复绘制，检查文字持续可读、Esc 返回焦点和搜索。脚本还会分两次模拟目录响应头和正文停滞，分别等待 20 秒。两次都应出现重试按钮，第三次恢复正常列表。

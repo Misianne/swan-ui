@@ -56,7 +56,6 @@ export function Batch({ops,done,close}:{ops:Management;done:()=>void;close:()=>v
       }
     }catch(e){
       if(e instanceof ApiIssue&&e.status===409)back()
-      if(e instanceof ApiIssue&&[401,403].includes(e.status))window.dispatchEvent(new Event('swan-role-check'))
       warn(e instanceof ApiIssue?e.message:'未完成，请检查网络或稍后重试。')
     }finally{set(false)}
   }

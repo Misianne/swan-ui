@@ -185,7 +185,7 @@ function Suggestion({locale,account,id,version,disabled,beginApply,endApply,onSa
         </SwanSelect>
       </label>
       {progress
-        ? <GlassButton material="tinted" className="bg-surface text-foreground" type="button" disabled={busy}
+        ? <GlassButton size="sm" material="tinted" className="wg-secondary bg-surface text-foreground" type="button" disabled={busy}
             onClick={()=>decide('cancel')}>{t.cancel}</GlassButton>
         : !ready && <GlassButton type="button" material="tinted" className="uc-primary" disabled={locked||!reference||!!exhausted}
             onClick={()=>{void start()}}>{error==='unavailable'?t.retry:g.start}</GlassButton>}
@@ -209,7 +209,7 @@ function Suggestion({locale,account,id,version,disabled,beginApply,endApply,onSa
       </div>
       <div className="wg-review">
         <small>{g.expires} {new Date(ready.expires).toLocaleTimeString(locale)}</small>
-        <GlassButton type="button" material="tinted" className="bg-surface text-foreground" disabled={busy}
+        <GlassButton size="sm" type="button" material="tinted" className="wg-secondary bg-surface text-foreground" disabled={busy}
           onClick={()=>decide('reject')}>{g.reject}</GlassButton>
         <GlassButton type="button" material="tinted" className="uc-primary" disabled={disabled||busy}
           onClick={()=>decide('confirm')}>{g.confirm} v{(version||0)+1}</GlassButton>

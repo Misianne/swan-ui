@@ -60,6 +60,9 @@ func (s *Store) Member(ctx context.Context, r Request) Outcome {
 
 	switch r.Action {
 	case "password":
+		if r.Next == r.Password {
+			return fail(400, "新密码不能与当前密码相同。")
+		}
 		return s.replace(ctx, l, a, r.Next, time.Time{})
 	case "close":
 		return s.close(ctx, l, a, r)

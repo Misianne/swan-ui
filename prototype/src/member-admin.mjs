@@ -99,8 +99,9 @@ export function memberAdmin(ctx,life,market) {
       MAX(CASE WHEN kind='plan' AND state='refunding' THEN ends END) refunding FROM ops.orders WHERE paid IS NOT NULL AND buyer=?`,id):empty
     const plans=demo?rows(`SELECT duration,paid,ends,returned,state FROM ops.orders WHERE kind='plan' AND paid IS NOT NULL
       AND buyer=? ORDER BY paid DESC LIMIT 3`,id):[]
-    const revision=signature([id,publicInfo.role,disabled,salt,email,session,backup,ctx.config('mailStatus').generation])
-    return {...publicInfo,disabled:!!disabled,self:id===actor.id,now,demo,
+    const access=life.temporary.access(id)
+    const revision=signature([id,publicInfo.role,disabled,salt,email,session,backup,ctx.config('mailStatus').generation,access])
+    return {...publicInfo,disabled:!!disabled,self:id===actor.id,now,demo,canIssueTemporary:id!==actor.id&&access!==null,
       membership:plan(paid,now),plans,funds:funds&&{...funds,spent:paid.spent,returned:paid.returned},
       certified:certified(id),verified:email?.verified||null,sessions:session.n,
       recovery:{...backup,delivery:!!email&&life.policy().email},revision}
@@ -109,19 +110,38 @@ export function memberAdmin(ctx,life,market) {
     role(actor,true)
     if(!body)return detail(actor,params.get('id'))
     const {id,action,revision}=body
-    check(['send','authorize','cancel','signOut'].includes(action),'请选择可用操作。')
-    check(Object.keys(body).every(k=>['id','action','revision'].includes(k)||action==='authorize'&&['confirmed','currentPassword'].includes(k)),'不支持该参数。')
+    check(['send','authorize','cancel','signOut','temporary'].includes(action),'请选择可用操作。')
+    const proof=action==='authorize'||action==='temporary'
+    check(Object.keys(body).every(k=>['id','action','revision'].includes(k)||
+      proof&&['confirmed','currentPassword'].includes(k)||action==='temporary'&&k==='reason'),'不支持该参数。')
     const eligible=()=>{
-      role(member(),true)
+      const current=member()
+      role(current,true)
+      check(current.id===actor.id,'当前账号已改变，请刷新页面。',409)
       const state=detail(actor,id)
       check(!state.self&&state.role!=='owner'&&!state.disabled,'不能处理本站站长或已停用的账号。',403)
+      if(action==='temporary')check(state.canIssueTemporary,'仅可为正常使用中的普通用户重置密码。',403)
       check(revision===state.revision,'账号状态已更新，请重新打开详情。',409)
       return state
     }
     eligible()
-    if(action==='authorize'){
+    if(proof){
       check(body.confirmed===true,'请先独立核验用户身份。')
-      if(!demo)await life.confirmOwner(actor,body.currentPassword,member)
+      if(action==='temporary')check(['support','compromise'].includes(body.reason),'请选择重置原因。')
+      if(demo!==true)await life.confirmOwner(actor,body.currentPassword,member)
+    }
+    if(action==='temporary'){
+      let activate
+      const fresh=tx(()=>{
+        const state=eligible()
+        activate=life.temporary.prepare(id)
+        life.recovery.revoke(id)
+        audit(actor,'签发临时密码',state.name,body.reason)
+        notify(id,'account','站长已重置密码','原有登录和恢复凭据已失效。如非本人申请，请联系站长。','#security')
+        return detail(actor,id)
+      })
+      life.invalidate(id)
+      return {...fresh,temporary:activate()}
     }
     if(action==='send') {
       const state=eligible()

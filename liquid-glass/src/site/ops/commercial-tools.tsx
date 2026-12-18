@@ -160,12 +160,14 @@ export function CouponDialog({ data, busy, issue, submit, close, coupon }: FormP
   </Dialog>
 }
 
-export function CouponManager({ data, busy, submit, onNew, onEdit }: { data: Sales; busy: boolean; submit: Submit; onNew: () => void; onEdit: (coupon: Coupon) => void }) {
+export function CouponManager({ data, busy, canManage = false, submit, onNew, onEdit }: { data: Sales; busy: boolean; canManage?: boolean; submit: Submit; onNew: () => void; onEdit: (coupon: Coupon) => void }) {
   const scopeLabel = scopeLabels(data.settings)
   return <div className="pc-coupons">
     <div className="pc-toolbar">
       <div><h3>演示优惠码</h3><p>服务器按活动价重新核算，仅写入演示账目。</p></div>
-      <Action disabled={busy} click={onNew}><span className="sn-actions"><Icon name="new" size={14}/>新建优惠码</span></Action>
+      {canManage
+        ? <Action disabled={busy} click={onNew}><span className="sn-actions"><Icon name="new" size={14}/>新建优惠码</span></Action>
+        : <span className="pc-readonly" role="status"><Icon name="lock" size={14}/>仅可查看优惠码，无处置权限</span>}
     </div>
     {data.coupons.length ? data.coupons.map(row => <article key={row.id} className="pc-card">
       <div>
@@ -187,12 +189,15 @@ export function CouponManager({ data, busy, submit, onNew, onEdit }: { data: Sal
         <div><dt>每账号</dt><dd>{row.perBuyer}</dd></div>
       </dl>
       <footer className="sn-actions">
-        <button type="button" className="sn-button" disabled={busy} onClick={() => onEdit(row)}>编辑</button>
-        <button type="button" className="sn-button sn-quiet" disabled={busy} onClick={() => {
-          void submit({ action: 'couponToggle', id: row.id, active: !row.active }, row.active ? '演示优惠码已停用' : '演示优惠码已启用')
-        }}>{row.active ? '停用' : '启用'}</button>
+        {canManage ? <>
+          <button type="button" className="sn-button" disabled={busy} onClick={() => onEdit(row)}>编辑</button>
+          <button type="button" className="sn-button sn-quiet" disabled={busy} onClick={() => {
+            if (!canManage) return
+            void submit({ action: 'couponToggle', id: row.id, active: !row.active }, row.active ? '演示优惠码已停用' : '演示优惠码已启用')
+          }}>{row.active ? '停用' : '启用'}</button>
+        </> : <span className="pc-readonly-tag">只读</span>}
       </footer>
-    </article>) : <p className="pc-empty">暂无优惠码，可新建后再启用。</p>}
+    </article>) : <p className="pc-empty">{canManage ? '暂无优惠码，可新建后再启用。' : '暂无演示优惠码。'}</p>}
   </div>
 }
 

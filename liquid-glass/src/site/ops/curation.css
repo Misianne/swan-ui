@@ -122,6 +122,15 @@
   opacity:.5;
   cursor:not-allowed;
 }
+.pm-head-end{display:inline-flex;align-items:center;flex-wrap:wrap;gap:12px}
+.pm-readonly{
+  display:inline-flex;align-items:center;gap:6px;
+  padding:6px 11px;border:1px solid var(--ops-border);border-radius:999px;
+  background:var(--ops-surface);color:var(--ops-muted);
+  font-size:12px;line-height:1.45;
+}
+.pm-readonly svg{flex:none}
+.pm-readonly-tag{color:var(--ops-muted);font-size:12px;line-height:1.4;white-space:nowrap}
 @media(max-width:560px){
   .pm-list .pm-candidate-actions{justify-content:flex-start;gap:4px}
   .pm-list .pm-candidate-primary,
