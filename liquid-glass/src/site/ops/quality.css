@@ -124,6 +124,8 @@
 .oq-checkbox { position: relative; display: inline-flex; align-items: center; gap: 12px; cursor: pointer; min-height: 32px }
 .oq-select-all input,
 .oq-checkbox input { position: absolute; cursor: pointer; opacity: 0; width: 16px; height: 16px }
+:is(.oq-select-all, .oq-checkbox)[data-disabled] { cursor: not-allowed; opacity: .45 }
+:is(.oq-select-all, .oq-checkbox) input:disabled { cursor: not-allowed }
 .oq-select-all > span,
 .oq-checkbox > span {
   display: grid;
@@ -168,6 +170,7 @@
 }
 .oq-batch-count { display: grid; font-size: var(--text-ui) }
 .oq-batch-count strong { white-space: nowrap }
+.oq-batch-count .oq-batch-hint { color: var(--kind-fixed) }
 .oq-batch-fields { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .oq-batch-fields > :is(.swan-choice, [data-glass-host]:not(button,.ops-toolbar)) { width: auto; min-width: 126px; max-width: 212px }
 
@@ -340,7 +343,8 @@
   .oq-filters { grid-template-columns: repeat(4, minmax(0, 1fr)) }
   .oq-filters .oq-status-filter { display: inline-flex }
   .oq-batch { flex-direction: column; align-items: stretch; gap: 10px }
-  .oq-batch-count { display: flex; align-items: center; gap: 12px }
+  .oq-batch-count { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px }
+  .oq-batch-count .oq-batch-hint { flex-basis: 100% }
   .oq-batch-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto }
   .oq-batch-fields > :is(.swan-choice, [data-glass-host]:not(button,.ops-toolbar)) { min-width: 0; max-width: none; width: 100% }
   .oq-batch-fields .ops-toolbar { grid-column:-2; justify-self:end }
