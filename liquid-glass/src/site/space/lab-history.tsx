@@ -57,7 +57,12 @@ export function LabHistory({id,account,locale,code,format,restore,close}:Props){
   const [version,select]=useState<number>()
   const [item,load]=useState<Revision>()
   const [path,choose]=useState('')
-  const [failed,fail]=useState(false)
+  const [failed,fail]=useState<'list'|'revision'|null>(null)
+  const [listAttempt,retryList]=useState(0)
+  const [revisionAttempt,retryRevision]=useState(0)
+  const [retrying,setRetrying]=useState(false)
+  const listPending=useRef(false)
+  const revisionPending=useRef(false)
   const current=useMemo(()=>sources(code,format),[code,format])
   const historical=useMemo(()=>item&&sources(item.code,item.format),[item])
   const files=Array.from(new Set([...(historical?.files||[]),...current.files].map(f=>f.path)))
@@ -68,21 +73,53 @@ export function LabHistory({id,account,locale,code,format,restore,close}:Props){
   const {start,end}=useMemo(()=>before===undefined||after===undefined?{start:0,end:0}:compare(before,after),[before,after])
   useEffect(()=>{
     const controller=new AbortController()
+    listPending.current=true
+    fail(null);list(undefined);select(undefined);load(undefined);setRetrying(false)
     void api<{items:Snapshot[]}>('/api/studio',{action:'history',id},account,controller.signal).then(result=>{
       if(controller.signal.aborted)return
+      listPending.current=false
       list(result.items);select(result.items[0]?.version)
-    }).catch(()=>{if(!controller.signal.aborted)fail(true)})
-    return ()=>controller.abort()
-  },[id,account])
+    }).catch(()=>{
+      if(controller.signal.aborted)return
+      listPending.current=false
+      fail('list')
+    })
+    return ()=>{listPending.current=false;controller.abort()}
+  },[id,account,listAttempt])
   useEffect(()=>{
-    if(!version)return
+    if(!version){revisionPending.current=false;return}
     const controller=new AbortController()
-    fail(false);choose('');load(undefined)
+    revisionPending.current=true
+    fail(null);choose('');load(undefined);setRetrying(false)
     void api<Revision>('/api/studio',{action:'history',id,revision:version},account,controller.signal)
-      .then(result=>{if(!controller.signal.aborted)load(result)})
-      .catch(()=>{if(!controller.signal.aborted)fail(true)})
-    return ()=>controller.abort()
-  },[version,id,account])
+      .then(result=>{
+        if(controller.signal.aborted)return
+        revisionPending.current=false
+        load(result)
+      })
+      .catch(()=>{
+        if(controller.signal.aborted)return
+        revisionPending.current=false
+        fail('revision')
+      })
+    return ()=>{revisionPending.current=false;controller.abort()}
+  },[version,id,account,revisionAttempt])
+
+  function retry(){
+    if(failed==='list'){
+      if(listPending.current)return
+      listPending.current=true
+      setRetrying(true)
+      fail(null)
+      retryList(n=>n+1)
+    }else if(failed==='revision'&&version){
+      if(revisionPending.current)return
+      revisionPending.current=true
+      setRetrying(true)
+      fail(null)
+      retryRevision(n=>n+1)
+    }
+  }
 
   return <Dialog title={l.history} onClose={close} wide>
     <div className="wl-history">
@@ -94,7 +131,10 @@ export function LabHistory({id,account,locale,code,format,restore,close}:Props){
           {items.map(rev=><option key={rev.version} value={rev.version}>v{rev.version} · {new Date(rev.updated).toLocaleString(locale)}</option>)}
         </SwanSelect>
       </div>}
-      {failed?<p role="alert">{t.failed}</p>:!items?.length?<p>{items?l.historyEmpty:t.loading}</p>:
+      {failed?<div className="wl-history-error" role="alert">
+        <p>{t.failed}</p>
+        <GlassButton type="button" size="sm" disabled={retrying} onClick={retry}>{t.retry}</GlassButton>
+      </div>:!items?.length?<p>{items?l.historyEmpty:t.loading}</p>:
         item&&item.version===version&&historical?<div className="wl-compare">
           <div className="wl-filebar"><div className="wl-files" role="group" aria-label={t.sourceCode}>{files.map(name=>
             <FileTab key={name} path={name} onSelect={choose} selected={active===name} changed={changed(name)?t.changes:undefined}/>
@@ -107,7 +147,7 @@ export function LabHistory({id,account,locale,code,format,restore,close}:Props){
     </div>
     <footer>
       <GlassButton type="button" size="sm" onClick={close}>{t.cancel}</GlassButton>
-      {item&&item.version===version&&<GlassButton type="button" size="sm" className="uc-primary" material="tinted"
+      {!failed&&item&&item.version===version&&<GlassButton type="button" size="sm" className="uc-primary" material="tinted"
         disabled={item.code===code&&item.format===format} onClick={()=>restore(item)}>{l.rollback}</GlassButton>}
     </footer>
   </Dialog>
