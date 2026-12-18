@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createAICatalog } from './ai-catalog.mjs'
 import { serveMcp } from './ai-mcp.mjs'
 import { AI_SEARCH_LIMIT, AI_SEARCH_LOCALES, AI_SEARCH_OFFSET, AI_SEARCH_SOURCES } from './ai-search-contract.mjs'
@@ -5,6 +6,7 @@ import { AI_SEARCH_LIMIT, AI_SEARCH_LOCALES, AI_SEARCH_OFFSET, AI_SEARCH_SOURCES
 const empty = { index: () => '[]' }
 const locales = AI_SEARCH_LOCALES
 const sources = AI_SEARCH_SOURCES
+const manifestType = 'application/json; profile="urn:swan-ui:source-manifest:1"'
 const routes = new Map([
   ['/api/ai/overview','swan_overview'], ['/api/ai/search','swan_search'], ['/api/ai/item','swan_get'],
   ['/api/ai/file','swan_get'],
@@ -67,7 +69,8 @@ export function createAI({ library, motion, site, publicUrl, publicSources = '',
       let data
       try {
         if (search) data = catalog.search(args)
-        else if (name === 'swan_get') data = catalog.get({ ...args, origin, attachment })
+        else if (name === 'swan_get') data = catalog.get({ ...args, origin, attachment,
+          manifest: path === '/api/ai/item' && req.headers.accept === manifestType })
         else data = catalog.overview()
       } catch {
         check(false, 'Catalogue unavailable', 503)
@@ -90,7 +93,17 @@ export function createAI({ library, motion, site, publicUrl, publicSources = '',
     }
     if (path === '/api/ai/file') {
       check(args.file && args.limit===undefined && args.offset===undefined,'Specify one exact file')
-      return sendAttachment(res,run(name,args,true))
+      const entry = run(name,args,true)
+      // Resolve the live grant first. An obsolete validator must never reveal
+      // whether a withdrawn or inaccessible file still exists.
+      const match = req.headers['if-match']
+      if (match !== undefined) {
+        const tag = '"' + createHash('sha256').update(entry.content).digest('hex') + '"'
+        check(match.trim() === '*' || match.split(',').some(value => value.trim() === tag),
+          'Source changed. Refresh the item and retry.', 412)
+        res.setHeader('ETag', tag)
+      }
+      return sendAttachment(res,entry)
     }
     send(res, run(name, args))
   }
