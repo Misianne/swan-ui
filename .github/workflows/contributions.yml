@@ -216,5 +216,9 @@ jobs:
           go -C backend/apps/api mod tidy -diff
           node --test tools/pilot/postgres/role-replay.test.mjs
           node tools/pilot/postgres/role-check.mjs
+          node tools/pilot/postgres/session-check.mjs
+          node tools/pilot/postgres/member-check.mjs
+          node --test tools/pilot/postgres/recovery-drill.test.mjs
+          node tools/pilot/postgres/recovery-drill.mjs
           node --test tools/pilot/site/*.test.mjs backend/services/compiler/studio-protocol.test.mjs backend/tools/fixture/studio-process.test.mjs
           node backend/tools/fixture/run.mjs --check-site

@@ -46,6 +46,9 @@ node backend/tools/fixture/run.mjs --serve
 
 | 命令 | 判断依据 |
 | --- | --- |
+| [变更和找回](../docs/backend/member-handoff.md) · `node tools/pilot/postgres/member-check.mjs` | 模拟投递、改密、找回、注销冷静期与撤销 |
+| [恢复演练](../docs/backend/recovery-drill.md) · `node tools/pilot/postgres/recovery-drill.mjs` | 迁移批次、关联、任务停启与读请求写入的回退 |
+| [普通会员会话](../docs/backend/session-handoff.md) · `node tools/pilot/postgres/session-check.mjs` | 在临时库验证新用户注册、迁入账号登录、并发邀请码、撤销和失败回滚。保持现站写入方 |
 | `node backend/tools/fixture/run.mjs` | 三条合成数据，仅一条可见。编译已完成且即将交付时撤回授权，旧结果应为 404，再次请求不触发编译 |
 | `node backend/tools/fixture/run.mjs --check-service` | 独立进程查询 10,003 条合成记录，8 个客户端逐页验证 160 份响应的成员、顺序与字段。下架后列表和详情同步变化 |
 | `node tools/pilot/migration-map/check.mjs --path /api/account` | 从路径查到方法、动作、调用点、当前责任方和回退条件，核实查询有无副作用 |

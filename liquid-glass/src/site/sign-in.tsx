@@ -104,7 +104,15 @@ function responseIssue(status: number, error?: string): Issue {
   return 'unavailable'
 }
 
-export function SignIn({ locale, onClose, onSuccess }: { locale: Locale; onClose: () => void; onSuccess?: (data: import('./account').Profile) => void }) {
+const bookmarkNotice = {
+  zh: {expired:'登录已过期。请用原账号重新登录，继续刚才的收藏操作。',changed:'当前账号已变更。请用原账号重新登录，继续刚才的收藏操作。'},
+  en: {expired:'Your session expired. Sign back in with the same account to finish updating your saved items.',changed:'The account changed. Sign in with the original account to finish updating your saved items.'},
+  ja: {expired:'セッションが切れました。元のアカウントで再ログインすると、お気に入りの変更を続けられます。',changed:'アカウントが変わりました。元のアカウントでログインすると、お気に入りの変更を続けられます。'},
+  ko: {expired:'로그인이 만료됐어요. 같은 계정으로 다시 로그인하면 즐겨찾기 변경을 계속할 수 있어요.',changed:'계정이 변경됐어요. 원래 계정으로 로그인하면 즐겨찾기 변경을 계속할 수 있어요.'},
+  tr: {expired:'Oturumunuz sona erdi. Kaydedilenleri güncellemek için aynı hesapla tekrar giriş yapın.',changed:'Hesap değişti. Kaydedilenleri güncellemek için önceki hesabınızla giriş yapın.'},
+} as const
+
+export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale; notice?: import('./account-session').SessionNotice; onClose: () => void; onSuccess?: (data: import('./account').Profile) => void }) {
   const t = copy[locale]
   const labels=copyFor(locale)
   const [recover,help]=useState(false)
@@ -203,7 +211,7 @@ export function SignIn({ locale, onClose, onSuccess }: { locale: Locale; onClose
             </GlassButton>
           </div>
           <GlassDialogDescription className="swan-sign-in-note">
-            {recover ? recoveryWords(locale).methods : register ? inviteOnly ? t.invited : t.createNote : t.signInNote}
+            {recover ? recoveryWords(locale).methods : register ? inviteOnly ? t.invited : t.createNote : notice ? bookmarkNotice[locale][notice] : t.signInNote}
           </GlassDialogDescription>
           {recover?<Recover locale={locale} back={()=>help(false)}/>:<>
           <form method="post" noValidate aria-busy={pending} onSubmit={e=>{e.preventDefault();void submit(e.currentTarget)}} onInput={() => setIssue(null)}>
