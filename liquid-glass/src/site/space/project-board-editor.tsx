@@ -15,7 +15,7 @@ import {
 } from './project-board-types'
 import { CatalogDialog } from './project-board-catalog'
 
-type Notice = {tone:'ok'|'error';text:string;retry?:()=>void}
+type Notice = {tone:'ok'|'error';text:string;retry?:'meta'|(()=>void)}
 type Meta = {title:string;description:string;theme:BoardTheme;coverRef:string}
 type Confirm = {kind:'board'}|{kind:'items'}|{kind:'section';section:BoardSection}
 type Leave = 'back'|'duplicate'|'reload'
@@ -318,6 +318,7 @@ export function BoardEditor({
   const [confirm,setConfirm] = useState<Confirm|null>(null)
   const shareArea = useRef<HTMLElement>(null)
   const settingsArea = useRef<HTMLElement>(null)
+  const metaForm = useRef<HTMLFormElement>(null)
   const [copiedUrl,setCopiedUrl] = useState('')
   const drafts = useRef(new Set<string>())
   const [,setDraftVersion] = useState(0)
@@ -375,8 +376,10 @@ export function BoardEditor({
       return true
     } catch (caught) {
       const conflict = caught instanceof ApiIssue && caught.status===409
-      setNotice({tone:'error',text:noticeMessage(locale,caught,words.saveError),
-        retry:conflict ? ()=>leaveAction.current('reload') : ()=>{void run(label,body,success,after)}})
+      // Settings may have changed since the failure. Resubmit the live form on retry.
+      const retry = conflict ? ()=>leaveAction.current('reload')
+        : label==='meta' ? 'meta' : ()=>{void run(label,body,success,after)}
+      setNotice({tone:'error',text:noticeMessage(locale,caught,words.saveError),retry})
       return false
     } finally {
       busyRef.current=false;setBusy('')
@@ -469,6 +472,7 @@ export function BoardEditor({
 
   async function saveMeta(event:FormEvent) {
     event.preventDefault()
+    if (!dirty) return
     if (!detail||!meta.title.trim()) { setNotice({tone:'error',text:words.saveError});return }
     await runAction('meta',{action:'save',id:detail.id,revision:detail.revision,title:meta.title.trim(),
       description:meta.description.trim(),theme:meta.theme,cover:meta.coverRef||'auto'},words.saved,result=>setMeta(metaOf(result)))
@@ -537,7 +541,8 @@ export function BoardEditor({
     </header>
     {notice?.tone==='error'&&<div className="pb-inline-error" role="alert">
       <span>{notice.text}</span>
-      {notice.retry&&<GlassButton size="sm" onClick={notice.retry}>{words.retry}</GlassButton>}
+      {notice.retry&&<GlassButton size="sm" disabled={notice.retry==='meta'&&!dirty}
+        onClick={notice.retry==='meta'?()=>metaForm.current?.requestSubmit():notice.retry}>{words.retry}</GlassButton>}
     </div>}
     <div className="pb-editor-grid">
       <div className="pb-editor-main">
@@ -624,7 +629,7 @@ export function BoardEditor({
         </section>
         <section className="pb-settings sn-rail" ref={settingsArea} tabIndex={-1}>
           <h3>{words.metadata}</h3>
-          <form className="pb-meta-form" onSubmit={e=>void saveMeta(e)}>
+          <form className="pb-meta-form" ref={metaForm} onSubmit={e=>void saveMeta(e)}>
             <label><span>{words.titleLabel}</span><PortalInput className="pb-input" value={meta.title} required maxLength={limits.title}
               disabled={!!busy} placeholder={words.titlePlaceholder} onValueChange={title=>setMeta(value=>({...value,title}))}/></label>
             <label><span>{words.descriptionLabel}</span><textarea className="sn-field pb-textarea" value={meta.description} rows={2} maxLength={limits.description}

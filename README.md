@@ -24,6 +24,8 @@
 
 <p align="center"><strong><a href="backend/README.md">新后端本机试用</a></strong>　·　<a href="docs/backend/migration-map.md">全站迁移清单</a>　·　<a href="docs/backend/review.md">一起审查与优化</a></p>
 
+<p align="center"><strong><a href="https://github.com/ithtelab/swan-ui/issues/337">V1.0 上线进度</a></strong>　·　<a href="https://github.com/ithtelab/swan-ui/milestones">六个里程碑</a>　·　<a href="docs/v1-progress.md">查看统计口径</a></p>
+
 ## 站点巡览
 
 <p align="center">
