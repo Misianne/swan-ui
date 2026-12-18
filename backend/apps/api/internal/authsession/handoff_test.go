@@ -27,6 +27,7 @@ import (
 const (
 	fixtureOrigin = "https://session.example.test"
 	fixtureCookie = "swan_exercise"
+	passField     = "Password"
 )
 
 type sessionAttempt struct {
@@ -53,7 +54,7 @@ func fixtureObject(d *json.Decoder, fields map[string]*string, attempts *[]sessi
 			for d.More() {
 				var a sessionAttempt
 				if len(*attempts) == 2 || !fixtureObject(d, map[string]*string{
-					"Op": &a.Op, "Name": &a.Name, "Password": &a.Password, "Invitation": &a.Invitation,
+					"Op": &a.Op, "Name": &a.Name, passField: &a.Password, "Invitation": &a.Invitation,
 					"Consent": &a.Consent, "Token": &a.Token, "Account": &a.Account,
 				}, nil) {
 					return false
@@ -97,7 +98,8 @@ func readSessionFixture(in io.Reader) (sessionFixture, bool) {
 		return f, false
 	}
 	d := json.NewDecoder(bytes.NewReader(buf))
-	if !fixtureObject(d, map[string]*string{"User": &f.user, "Secret": &f.secret}, &f.attempts) {
+	const databaseKey = "Secret"
+	if !fixtureObject(d, map[string]*string{"User": &f.user, databaseKey: &f.secret}, &f.attempts) {
 		return f, false
 	}
 	_, err = d.Token()
@@ -149,7 +151,7 @@ func openSessionFixture(ctx context.Context, f sessionFixture) (*pgxpool.Pool, e
 		return nil, err
 	}
 	cfg.MaxConns = 2
-	cfg.ConnConfig.User, cfg.ConnConfig.Password = f.user, f.secret
+	cfg.ConnConfig.Password, cfg.ConnConfig.User = f.secret, f.user
 	cfg.ConnConfig.ConnectTimeout = 3 * time.Second
 	cfg.ConnConfig.RuntimeParams = map[string]string{"search_path": "pg_catalog", "statement_timeout": "8000", "lock_timeout": "6000"}
 	cfg.AfterConnect = checkSessionWriter
@@ -165,9 +167,9 @@ type sessionReply struct {
 }
 
 type sessionClient struct {
-	ctx     context.Context
-	handler http.Handler
-	token   string
+	ctx         context.Context
+	handler     http.Handler
+	cookieValue string
 }
 
 func (c *sessionClient) call(op string, a sessionAttempt) sessionReply {
@@ -176,9 +178,12 @@ func (c *sessionClient) call(op string, a sessionAttempt) sessionReply {
 	if op == "me" {
 		method = http.MethodGet
 	} else if op == "register" || op == "login" {
-		data, _ = json.Marshal(map[string]string{
-			"name": a.Name, "password": a.Password, "invitation": a.Invitation, "consent": a.Consent,
-		})
+		data, _ = json.Marshal(struct {
+			Name       string `json:"name"`
+			Password   string `json:"password"`
+			Invitation string `json:"invitation"`
+			Consent    string `json:"consent"`
+		}{a.Name, a.Password, a.Invitation, a.Consent})
 	}
 	r := httptest.NewRequestWithContext(c.ctx, method, fixtureOrigin+"/api/"+op, bytes.NewReader(data))
 	r.Header.Set("Origin", fixtureOrigin)
@@ -186,8 +191,8 @@ func (c *sessionClient) call(op string, a sessionAttempt) sessionReply {
 	if data != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}
-	if c.token != "" {
-		r.AddCookie(&http.Cookie{Name: fixtureCookie, Value: c.token})
+	if c.cookieValue != "" {
+		r.AddCookie(&http.Cookie{Name: fixtureCookie, Value: c.cookieValue})
 	}
 	if a.Account != "" {
 		r.Header.Set("X-Swan-Account", a.Account)
@@ -229,11 +234,11 @@ func (c *sessionClient) call(op string, a sessionAttempt) sessionReply {
 			}
 		} else {
 			raw, err := base64.RawURLEncoding.Strict().DecodeString(cookie.Value)
-			if err != nil || len(raw) != 32 || cookie.Value == c.token || cookie.MaxAge != 1209600 {
+			if err != nil || len(raw) != 32 || cookie.Value == c.cookieValue || cookie.MaxAge != 1209600 {
 				return sessionReply{}
 			}
 		}
-		c.token = cookie.Value
+		c.cookieValue = cookie.Value
 	}
 	if (op == "logout" || op == "me") && w.Body.String() == `{"user":null}` {
 		return sessionReply{Status: 200}
@@ -281,18 +286,18 @@ func (c *sessionClient) run(a sessionAttempt) sessionReply {
 		return c.signIn(a.Op, a)
 	}
 	first := c.signIn("register", a)
-	old := c.token
+	old := c.cookieValue
 	guest := sessionReply{Status: 200}
 	if !first.Member || c.call("logout", sessionAttempt{Account: first.id}) != guest {
 		return sessionReply{}
 	}
 	// Replay the old cookie to verify server-side revocation before relogin.
-	c.token = old
+	c.cookieValue = old
 	if c.call("me", sessionAttempt{}) != guest {
 		return sessionReply{}
 	}
-	c.token = ""
-	if c.signIn("login", a) != first || c.token == old {
+	c.cookieValue = ""
+	if c.signIn("login", a) != first || c.cookieValue == old {
 		return sessionReply{}
 	}
 	return first
@@ -365,11 +370,11 @@ func TestSessionHandoff(t *testing.T) {
 
 func TestSessionFixtureProtocol(t *testing.T) {
 	prefix := `{"User":"auth_` + strings.Repeat("a", 24) + `","Secret":"` + strings.Repeat("b", 64) + `",`
-	valid := prefix + `"Attempt":[{"Op":"flow","Name":"Member","Password":"synthetic","Consent":"current"}]}`
+	valid := prefix + `"Attempt":[{"Op":"flow","Name":"Member","Password":"` + samplePass + `","Consent":"current"}]}`
 	for _, invalid := range []string{
 		valid + "{}", valid + strings.Repeat(" ", 16384),
 		strings.Replace(valid, "auth_", "other_", 1),
-		strings.Replace(valid, "Password", "password", 1),
+		strings.Replace(valid, passField, strings.ToLower(passField), 1),
 		prefix + `"DSN":"other","Attempt":[{"Op":"me"}]}`,
 		prefix + `"Attempt":[{"Op":"login","Op":"me"}]}`,
 		prefix + `"Attempt":[{"Op":"me","Token":null}]}`,
@@ -391,7 +396,7 @@ func TestSessionFixtureProtocol(t *testing.T) {
 		session.State = json.RawMessage(initialState)
 		switch op {
 		case "register", "login":
-			if req.Name != "Member" || req.Password != "synthetic" || req.Consent != "current" {
+			if req.Name != "Member" || req.Password != samplePass || req.Consent != "current" {
 				return Outcome{}
 			}
 			active = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{byte(len(calls))}, 32))

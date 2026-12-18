@@ -82,7 +82,7 @@ func TestAbortedRegistrationNeverHandsBackSession(t *testing.T) {
 	defer cancel()
 	op := func(pgx.Tx) (Outcome, error) {
 		cancel()
-		return Outcome{Status: 200, Token: "uncommitted"}, nil
+		return syntheticSession(), nil
 	}
 	for i := 0; i < 2; i++ {
 		result := s.write(ctx, op)

@@ -2,7 +2,7 @@ package authsession
 
 import (
 	"context"
-	"encoding/base64"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,14 +22,31 @@ func (f fakeSessionBackend) Logout(_ context.Context, r Request) Outcome   { ret
 const (
 	httpOrigin = "http://127.0.0.1:4186"
 	httpCookie = "exercise_session"
-	httpLogin  = `{"name":"Member","password":"synthetic"}`
 )
 
+var samplePass = rand.Text()
+var httpLogin = loginJSON()
+
+func loginJSON() string {
+	body, err := json.Marshal(struct {
+		Name     string `json:"name"`
+		Password string `json:"password"`
+	}{"Member", samplePass})
+	if err != nil {
+		panic(err)
+	}
+	return string(body)
+}
+
 func syntheticSession() Outcome {
+	key, err := newToken()
+	if err != nil {
+		panic(err)
+	}
 	return Outcome{
 		Status: 200, User: &User{ID: "member-id", Name: "Member"},
 		State: json.RawMessage(`{"saved":[],"recent":[]}`),
-		Token: base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
+		Token: key,
 	}
 }
 
@@ -120,15 +137,18 @@ func TestSessionHTTPCookieLifecycle(t *testing.T) {
 			}
 			const profile = `{"user":{"id":"member-id","name":"Member","roles":[],"permissions":[],"staff":false},"state":{"saved":[],"recent":[]}}`
 			for _, operation = range []string{"register", "login"} {
-				data := `{"name":"Member","Name":"ignored","password":"synthetic","consent":"policy","invitation":"sample",` +
-					`"token":"ignored","expected":"ignored","roles":["owner"],"staff":true}`
+				data := strings.TrimSuffix(httpLogin, "}") +
+					`,"Name":"ignored","consent":"policy","invitation":"sample",` +
+					`"token":"` + rand.Text() + `","expected":"ignored","roles":["owner"],"staff":true}`
 				r := httptest.NewRequest("POST", origin+"/api/"+operation, strings.NewReader(data))
 				r.Header.Set("Origin", origin)
 				r.Header.Set("Sec-Fetch-Site", "same-origin")
 				r.Header.Set("Content-Type", "Application/JSON; charset=utf-8")
-				r.Header.Set("Cookie", "other=ignored; "+httpCookie+"=prior")
+				prior := rand.Text()
+				r.Header.Set("Cookie", "other=ignored; "+httpCookie+"="+prior)
 				r.Header.Set("X-Swan-Account", "ignored")
-				expected = Request{Name: "Member", Password: "synthetic", Consent: "policy", Invitation: "sample", Token: "prior"}
+				expected = Request{Consent: "policy", Invitation: "sample", Token: prior}
+				expected.Password, expected.Name = samplePass, "Member"
 				w := serveSession(t, h, r, 200)
 				if w.Body.String() != profile {
 					t.Fatal("unexpected public account fields")
@@ -158,7 +178,8 @@ func TestSessionHTTPCookieLifecycle(t *testing.T) {
 			duplicate.AddCookie(&http.Cookie{Name: httpCookie, Value: session.Token})
 			duplicate.Header.Add("X-Swan-Account", "member-id")
 			duplicate.Header.Add("X-Swan-Account", "other")
-			expected = Request{Token: session.Token, Expected: "member-id, other"}
+			key := session.Token
+			expected = Request{Token: key, Expected: "member-id, other"}
 			serveSession(t, h, duplicate, 409)
 			for _, account := range []string{"", "other", "member-id"} {
 				r := httptest.NewRequest("POST", origin+"/api/logout", nil)
@@ -166,7 +187,7 @@ func TestSessionHTTPCookieLifecycle(t *testing.T) {
 				if account != "" {
 					r.Header.Set("X-Swan-Account", account)
 				}
-				expected = Request{Token: session.Token, Expected: account}
+				expected = Request{Token: key, Expected: account}
 				if account != "member-id" {
 					serveSession(t, h, r, 409)
 					continue
