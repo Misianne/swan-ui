@@ -11,9 +11,11 @@ import importlib.util
 import os
 import re
 import secrets
+import traceback
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -29,11 +31,6 @@ def load_browser_helper():
 
 
 HELPER = load_browser_helper()
-
-
-def mask_email(address: str) -> str:
-    local, _, domain = address.partition("@")
-    return f"{local[:3]}***@{domain}" if domain else "***"
 
 
 def create_page(browser, origin, errors, *, allowed_status=None, mobile=False, dark=False):
@@ -106,85 +103,117 @@ def check_no_overflow(page, label):
     return metrics
 
 
-def redacted_screenshot(page, destination: Path, sensitive_literals=()):
-    """Mask inputs, codes, emails, and account identifiers before taking a screenshot."""
+def redacted_screenshot(page, destination: Path):
+    """Cover fields and identity regions without reading values or changing the DOM."""
     destination.parent.mkdir(parents=True, exist_ok=True)
-    literals = [s for s in sensitive_literals if isinstance(s, str) and len(s) >= 3]
-    page.evaluate("""(literals) => {
-        const coverContainer = (container, label) => {
-            if (!container || container.querySelector(':scope > [data-swan-redacted-overlay="1"]')) return;
-            const rect = container.getBoundingClientRect();
-            if (rect.width < 2 || rect.height < 2) return;
-            const cs = getComputedStyle(container);
-            if (cs.position === 'static') {
-                container.dataset.swanOrigPos = container.style.position || '';
-                container.style.position = 'relative';
-            }
-            const box = document.createElement('div');
-            box.dataset.swanRedactedOverlay = '1';
-            box.textContent = label;
-            Object.assign(box.style, {
-                position: 'absolute',
-                inset: '0',
-                background: '#1f2937',
-                color: '#f9fafb',
-                fontFamily: 'monospace',
-                fontSize: '11px',
-                fontWeight: '600',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: cs.borderRadius && cs.borderRadius !== '0px' ? cs.borderRadius : '8px',
-                zIndex: '9999',
-                pointerEvents: 'none',
-                letterSpacing: '0.04em',
-            });
-            container.appendChild(box);
-        };
+    sensitive = page.locator(
+        'input, textarea, [contenteditable], [role="status"], .sp-direct, .sp-row p, '
+        '.sc-keys code, .sc-issued, .sp-token, .ws-me, .ws-user, .ops-profile-name, '
+        '.pb-note-field, .cpg-overview'
+    )
+    page.screenshot(path=str(destination), animations="disabled", mask=[sensitive], mask_color="#1f2937")
 
-        // Mask sensitive inputs (username, email, password, code, recovery key) and hide raw characters/dots.
-        document.querySelectorAll('input').forEach(input => {
-            const type = (input.type || '').toLowerCase();
-            const name = (input.name || '').toLowerCase();
-            const ac = (input.autocomplete || '').toLowerCase();
-            const hasVal = Boolean(input.value);
-            if (hasVal && (type === 'password' || type === 'email' || name === 'username' || name === 'name'
-                || name === 'code' || name === 'again' || name === 'next' || name === 'confirm'
-                || ac.includes('password') || ac.includes('email') || ac.includes('username')
-                || ac.includes('one-time-code'))) {
-                input.dataset.swanOrigColor = input.style.color || '';
-                input.style.color = 'transparent';
-                coverContainer(input.closest('[data-glass-host]') || input.parentElement, '[REDACTED INPUT]');
-            }
-        });
 
-        // Mask recovery codes, demo inbox codes, pending cancel tokens, account headers & avatar badges.
-        document.querySelectorAll('.sc-keys code, .sc-issued code, .sp-token, .ws-me h1, .ws-me > span:first-child, .ws-user, .ops-profile-name').forEach(el => {
-            coverContainer(el, '[REDACTED]');
-        });
+def attempt_stale_write(page, origin, method, path, button, *, field=None, value=None):
+    """Distinguish a pre-emptive guest transition from an actual rejected write."""
+    gate = page.locator(".ws-gate")
+    if gate.is_visible():
+        return None
 
-        // Mask demo mail delivery status banners containing 6-digit codes or emails.
-        document.querySelectorAll('[role="status"], .sp-row p').forEach(el => {
-            const text = el.textContent || '';
-            if (/\\b\\d{6}\\b/.test(text) || text.includes('@example.invalid') || literals.some(s => text.includes(s))) {
-                coverContainer(el, '[REDACTED ACCOUNT/CODE]');
-            }
-        });
-    }""", literals)
+    def matches(request):
+        return request.method == method and request.url == origin + path
+
+    sent = []
+
+    def track(request):
+        if matches(request):
+            sent.append(True)
+
+    page.on("request", track)
     try:
-        page.screenshot(path=str(destination), animations="disabled")
+        try:
+            if field is not None:
+                field.fill(value, timeout=5000)
+            if gate.is_visible() and not sent:
+                return None
+            with page.expect_response(lambda response: matches(response.request)) as reply:
+                button.click(timeout=5000)
+        except PlaywrightTimeoutError:
+            # Polling can remove the editor between its visibility check and click.
+            # A sent write, a detached control alone, or a missing response must fail.
+            if not sent and gate.is_visible():
+                return None
+            raise
+        assert len(sent) == 1 and reply.value.status == 401, "expected one rejected stale write"
+        return reply.value.status
     finally:
-        page.evaluate("""() => {
-            document.querySelectorAll('[data-swan-redacted-overlay="1"]').forEach(el => el.remove());
-            document.querySelectorAll('[data-swan-orig-pos]').forEach(el => {
-                el.style.position = el.dataset.swanOrigPos;
-                delete el.dataset.swanOrigPos;
-            });
-            document.querySelectorAll('input[data-swan-orig-color]').forEach(input => {
-                input.style.color = input.dataset.swanOrigColor;
-                delete input.dataset.swanOrigColor;
-            });
-        }""")
+        page.remove_listener("request", track)
+
+
+def verify_guest_entry(page, status, screenshot=None):
+    gate = page.locator(".ws-gate")
+    expect(gate).to_be_visible()
+    entry = gate.locator(".uc-primary")
+    expect(entry).to_be_visible()
+    expect(entry).to_be_enabled()
+    if status is not None:
+        # An ordinary guest page or an expired-session toast alone cannot pass.
+        alert = gate.get_by_role("alert")
+        expect(alert).to_be_visible()
+        expect(alert).to_contain_text(re.compile("登录已(失效|过期)"))
+        expect(alert).to_contain_text("未保存")
+        expect(alert).to_contain_text("重新登录")
+        expect(entry).to_contain_text("登录")
+    if screenshot is not None:
+        check_no_overflow(page, "390-light-expired-gate")
+        redacted_screenshot(page, screenshot)
+    if status is not None:
+        entry.click()
+        expect(page.locator('.swan-sign-in input[name="username"]')).to_be_visible()
+
+
+def verify_workspace_relogin(page, origin, *, profile=False, screenshot=None):
+    """Observe only save indicators. Never inspect drafts, credentials or browser storage."""
+    if profile:
+        path = "/api/network"
+        field = page.locator('input[name="nickname"]')
+        button = page.get_by_role("button", name="保存更改", exact=True)
+        value = "旧会话修改署名"
+    else:
+        path = "/api/boards"
+        field = page.locator(".pb-note-field textarea")
+        button = page.locator(".pb-note-save")
+        value = "旧会话尝试写入备注"
+
+    # Save indicators can be unmounted with the form. Keep only a boolean across renders.
+    page.evaluate("""() => {
+        const selectors = '.pb-saved-mark, .pb-note-foot [aria-live], .cpg-overview [role="status"], .cpg-overview [role="alert"]';
+        const saved = el => el.matches('.pb-saved-mark') || el.textContent.includes('已保存');
+        const watch = new MutationObserver(records => {
+            if ([...document.querySelectorAll(selectors)].some(saved)) window.__swanFalseSaved = true;
+            for (const record of records) {
+                for (const el of record.addedNodes) {
+                    if (el.nodeType === 1 && el.matches(selectors) && saved(el)) window.__swanFalseSaved = true;
+                }
+            }
+        });
+        window.__swanFalseSaved = false;
+        watch.observe(document.body, {childList:true, subtree:true, characterData:true});
+        window.__swanSaveWatch = watch;
+    }""")
+    try:
+        status = attempt_stale_write(page, origin, "POST", path, button, field=field, value=value)
+        verify_guest_entry(page, status, screenshot)
+        expect(field).to_be_hidden()
+    finally:
+        assert not page.evaluate("""() => {
+            window.__swanSaveWatch.disconnect();
+            const saved = window.__swanFalseSaved;
+            delete window.__swanFalseSaved;
+            delete window.__swanSaveWatch;
+            return saved;
+        }"""), "stale write falsely reported success"
+    return {"status": status, "already_guest": status is None, "login_opened": status == 401}
 
 
 def open_sign_in_dialog(page):
@@ -248,8 +277,6 @@ def login_via_dialog(page, username: str, password: str, expect_ok: bool = True)
         assert status == 401, f"expected login 401, got {status}"
         err = dialog.locator(".swan-sign-in-error")
         expect(err).to_be_visible()
-        return err.inner_text().strip()
-    return None
 
 
 def bind_email_in_security(page, email: str, password: str):
@@ -440,6 +467,7 @@ def keyboard_walkthrough_390(browser, origin, errors, dark: bool, shot_path: Pat
         check_no_overflow(page, f"390-{theme_name}-signin")
 
         # Initial focus should land inside the dialog (username input).
+        expect(dialog.locator('input[name="username"]')).to_be_focused()
         first = check_focus_ring_visible(page)
         assert first["inDialog"] and first["name"] == "username", f"initial focus unexpected: {first}"
 
@@ -475,8 +503,7 @@ def keyboard_walkthrough_390(browser, origin, errors, dark: bool, shot_path: Pat
         expect(dialog.locator("form.sp-recover")).to_be_visible()
         check_no_overflow(page, f"390-{theme_name}-recover-email")
 
-        # Wait frames for React focus effect on firstField.
-        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        expect(dialog.locator('input[type="email"]')).to_be_focused()
         rec_first = check_focus_ring_visible(page)
         assert rec_first["inDialog"] and rec_first["type"] == "email", f"email recovery initial focus unexpected: {rec_first}"
 
@@ -503,7 +530,7 @@ def keyboard_walkthrough_390(browser, origin, errors, dark: bool, shot_path: Pat
 
         # Press Enter to switch to recovery-code form.
         page.keyboard.press("Enter")
-        page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        expect(dialog.locator('input[name="name"]')).to_be_focused()
         check_no_overflow(page, f"390-{theme_name}-recover-offline")
         off_first = check_focus_ring_visible(page)
         assert off_first["inDialog"] and off_first["name"] == "name", f"offline initial focus unexpected: {off_first}"
@@ -521,6 +548,7 @@ def keyboard_walkthrough_390(browser, origin, errors, dark: bool, shot_path: Pat
         # Press Escape to close dialog cleanly and verify focus returns outside dialog.
         page.keyboard.press("Escape")
         expect(dialog).to_have_count(0)
+        expect(login_btn).to_be_focused()
         after_esc = check_focus_ring_visible(page)
         check_no_overflow(page, f"390-{theme_name}-after-esc")
 
@@ -603,7 +631,6 @@ def run_verification(origin: str, shots_dir: Path | None):
     pw3 = "Pw3_" + secrets.token_urlsafe(14)
     pw_dup_mail = "PwDm_" + secrets.token_urlsafe(14)
     pw_dup_key = "PwDk_" + secrets.token_urlsafe(14)
-    redactions = [username, email, pw1, pw2, pw3, pw_dup_mail, pw_dup_key]
 
     findings = {}
 
@@ -615,10 +642,9 @@ def run_verification(origin: str, shots_dir: Path | None):
         ctx_a, page_setup = create_page(browser, origin, errors, allowed_status=expected_statuses)
         register_synthetic_user(page_setup, username, pw1)
         bind_email_in_security(page_setup, email, pw1)
-        key1 = generate_recovery_key(page_setup, pw1)
-        redactions.append(key1)
+        generate_recovery_key(page_setup, pw1)
         setup_workspace_fixtures(page_setup)
-        print(f"PASS setup: registered synthetic user ({mask_email(email)}), bound email, issued key #1, prepared saved/board/profile")
+        print("PASS synthetic registration, simulated email binding, recovery key and workspace setup")
 
         # ------------------------------------------------------------------
         # SCENARIO 1: Full email recovery + multi-tab old-session write checks
@@ -659,7 +685,6 @@ def run_verification(origin: str, shots_dir: Path | None):
         mail_code_match = re.search(r"(\d{6})", status_b.inner_text())
         assert mail_code_match, "simulated delivery code not displayed for email reset"
         mail_code = mail_code_match.group(1)
-        redactions.append(mail_code)
 
         dialog_b.locator('input[name="code"]').fill(mail_code)
         dialog_b.locator('input[name="password"]').fill(pw2)
@@ -668,6 +693,37 @@ def run_verification(origin: str, shots_dir: Path | None):
         assert reset_r.value.status == 200, f"email reset failed: {reset_r.value.status}"
         expect(dialog_b.locator('[role="status"]')).to_contain_text("已保存")
         print("PASS email recovery: simulated delivery code verified and password reset succeeded")
+
+        # Test stale writes immediately after reset, before any replay or sign-in attempts.
+        # No reload or simulated focus event may create the login entry for us.
+        findings["old_tab_board"] = verify_workspace_relogin(tab_board, origin)
+        findings["old_tab_profile"] = verify_workspace_relogin(tab_profile, origin, profile=True)
+
+        unsave = tab_saved.locator('.ws-collection article[data-id="switch"] button[aria-pressed="true"]')
+        desk_status = attempt_stale_write(tab_saved, origin, "PATCH", "/api/desk", unsave)
+        verify_guest_entry(tab_saved, desk_status)
+        findings["old_tab_saved"] = {"status": desk_status, "already_guest": desk_status is None, "login_opened": desk_status == 401}
+
+        comp_btn = tab_components.locator('article[data-id="switch"] .sw-caption button[aria-pressed]')
+        with tab_components.expect_response(
+            lambda r: r.url == origin + "/api/state" and r.request.method == "PATCH"
+        ) as comp_r:
+            comp_btn.click()
+        assert comp_r.value.status == 401
+        sign_in = tab_components.locator(".swan-sign-in")
+        expect(sign_in).to_be_visible()
+        notice = sign_in.locator(".swan-sign-in-note")
+        expect(notice).to_contain_text("登录已过期")
+        expect(notice).to_contain_text("原账号")
+        findings["old_tab_components"] = {
+            "status": 401,
+            "opened_sign_in_dialog": True,
+            "explicit_expiry_wording": sign_in.locator("h2, .swan-sign-in-note").filter(
+                has_text=re.compile("失效|过期|重新登录")
+            ).count() > 0,
+        }
+        ctx_a.close()
+        print("PASS stale desktop sessions", findings)
 
         # Replay consumed email code -> must reject with 400 and NOT change password.
         dialog_b.get_by_role("button", name="返回", exact=True).click()
@@ -683,98 +739,14 @@ def run_verification(origin: str, shots_dir: Path | None):
         assert dup_mail_r.value.status == 400, f"replayed email code expected 400, got {dup_mail_r.value.status}"
         dup_mail_alert = dialog_b.locator('form.sp-recover [role="alert"]')
         expect(dup_mail_alert).to_be_visible()
-        findings["replayed_email_code_alert"] = dup_mail_alert.inner_text().strip()
-        print(f"PASS consumed email code replay rejected (400): {findings['replayed_email_code_alert']}")
+        expect(dup_mail_alert).to_contain_text("验证码错误或已过期")
+        print("PASS consumed email code rejected (400)")
 
         # Verify old password & replayed password fail, new password succeeds.
         login_via_dialog(page_b, username, pw1, expect_ok=False)
         login_via_dialog(page_b, username, pw_dup_mail, expect_ok=False)
         login_via_dialog(page_b, username, pw2, expect_ok=True)
         print("PASS password verification after email reset: old & replayed passwords rejected, new password logs in")
-
-        # Now test old logged-in tabs in Context A (WITHOUT reloading/focusing first).
-        # 1) Old tab: Project Board note save (/api/boards)
-        note_box = tab_board.locator(".pb-note-field textarea")
-        note_box.fill("旧会话尝试写入备注")
-        save_note_btn = tab_board.locator(".pb-note-save")
-        with tab_board.expect_response(lambda r: urlsplit(r.url).path == "/api/boards" and r.request.method == "POST") as board_r:
-            save_note_btn.click()
-        assert board_r.value.status == 401, f"old board tab expected 401, got {board_r.value.status}"
-        expect(tab_board.locator(".pb-inline-error")).to_be_visible()
-        board_alert = tab_board.locator(".pb-inline-error span").inner_text().strip()
-        board_note_status = tab_board.locator('.pb-note-foot [aria-live="polite"]').inner_text().strip()
-        board_false_saved = tab_board.locator(".pb-saved-mark").count()
-        board_returned_gate = tab_board.locator(".ws-gate").count() > 0 or tab_board.locator(".swan-sign-in").count() > 0
-        assert board_false_saved == 0 and "已保存" not in board_note_status, "old board tab falsely reported saved"
-        findings["old_tab_board"] = {
-            "status": board_r.value.status,
-            "inline_alert": board_alert,
-            "note_status": board_note_status,
-            "false_saved": False,
-            "auto_returned_to_login": board_returned_gate,
-        }
-        print(f"OBSERVE old tab (board note): 401, alert='{board_alert}', note='{board_note_status}', auto_login={board_returned_gate}")
-
-        # 2) Old tab: Profile save (/api/network)
-        tab_profile.locator('input[name="nickname"]').fill("旧会话修改署名")
-        with tab_profile.expect_response(lambda r: urlsplit(r.url).path == "/api/network" and r.request.method == "POST") as prof_r:
-            tab_profile.get_by_role("button", name="保存更改", exact=True).click()
-        assert prof_r.value.status == 401, f"old profile tab expected 401, got {prof_r.value.status}"
-        prof_alert_el = tab_profile.locator('.cpg-overview [role="alert"]')
-        expect(prof_alert_el).to_be_visible()
-        prof_alert = prof_alert_el.inner_text().strip()
-        prof_false_saved = tab_profile.locator('.cpg-overview [role="status"]').count()
-        prof_returned_gate = tab_profile.locator(".ws-gate").count() > 0 or tab_profile.locator(".swan-sign-in").count() > 0
-        assert prof_false_saved == 0 and "已保存" not in prof_alert, "old profile tab falsely reported saved"
-        findings["old_tab_profile"] = {
-            "status": prof_r.value.status,
-            "alert": prof_alert,
-            "false_saved": False,
-            "auto_returned_to_login": prof_returned_gate,
-        }
-        print(f"OBSERVE old tab (profile): 401, alert='{prof_alert}', auto_login={prof_returned_gate}")
-
-        # 3) Old tab: /components bookmark toggle (/api/state)
-        comp_btn = tab_components.locator('article[data-id="switch"] .sw-caption button[aria-pressed]')
-        with tab_components.expect_response(lambda r: urlsplit(r.url).path == "/api/state" and r.request.method == "PATCH") as comp_r:
-            comp_btn.click()
-        assert comp_r.value.status == 401, f"old components tab expected 401, got {comp_r.value.status}"
-        expect(tab_components.locator(".swan-sign-in")).to_be_visible()
-        comp_dialog_title = tab_components.locator(".swan-sign-in h2").inner_text().strip()
-        comp_dialog_note = tab_components.locator(".swan-sign-in-note").inner_text().strip()
-        comp_has_expiry_wording = any(w in (comp_dialog_title + comp_dialog_note) for w in ("失效", "过期", "重新登录"))
-        findings["old_tab_components"] = {
-            "status": comp_r.value.status,
-            "opened_sign_in_dialog": True,
-            "dialog_title": comp_dialog_title,
-            "dialog_note": comp_dialog_note,
-            "explicit_expiry_wording": comp_has_expiry_wording,
-        }
-        print(f"OBSERVE old tab (/components bookmark): 401, opened SignIn dialog (explicit_expiry_wording={comp_has_expiry_wording})")
-
-        # 4) Old tab: /dashboard#saved unsave (/api/desk)
-        unsave_btn = tab_saved.locator('.ws-collection article[data-id="switch"] button[aria-pressed="true"]')
-        with tab_saved.expect_response(lambda r: urlsplit(r.url).path == "/api/desk" and r.request.method == "PATCH") as desk_r:
-            unsave_btn.click()
-        assert desk_r.value.status == 401, f"old saved tab expected 401, got {desk_r.value.status}"
-        expect(tab_saved.locator(".ws-gate")).to_be_visible()
-        gate_text = tab_saved.locator(".ws-gate").inner_text().strip().replace("\n", " | ")
-        gate_alerts = tab_saved.locator('[role="alert"]').count()
-        findings["old_tab_saved"] = {
-            "status": desk_r.value.status,
-            "returned_to_ws_gate": True,
-            "gate_alert_count": gate_alerts,
-            "gate_summary": gate_text,
-        }
-        print(f"OBSERVE old tab (/dashboard#saved unsave): 401, returned to ws-gate (alerts={gate_alerts}, text='{gate_text}')")
-
-        # 5) Check window focus recovery on tab_board (simulating user switching back to tab)
-        with tab_board.expect_response(lambda r: urlsplit(r.url).path == "/api/desk" and r.request.method == "GET"):
-            tab_board.evaluate("() => window.dispatchEvent(new Event('focus'))")
-        expect(tab_board.locator(".ws-gate")).to_be_visible()
-        print("PASS old board tab returns to ws-gate upon window focus refresh")
-
-        ctx_a.close()
 
         # ------------------------------------------------------------------
         # SCENARIO 2: One-time recovery code + replay rejection + state cleanup
@@ -786,7 +758,6 @@ def run_verification(origin: str, shots_dir: Path | None):
 
         # Issue fresh recovery key #2 using pw2.
         key2 = generate_recovery_key(page_b, pw2)
-        redactions.append(key2)
         ctx_b.close()
 
         # Owner approves recovery code verification via /admin UI.
@@ -859,6 +830,14 @@ def run_verification(origin: str, shots_dir: Path | None):
         expect(dialog_d.locator('form.sp-recover [role="status"]')).to_contain_text("已保存")
         print("PASS one-time recovery code reset succeeded")
 
+        findings["old_tab_board_390"] = verify_workspace_relogin(
+            page_old_390, origin,
+            screenshot=(shots_dir / "recovery-390-old-tab.png") if shots_dir is not None else None,
+        )
+        check_no_overflow(page_old_390, "390-light-old-tab")
+        ctx_old_390.close()
+        print("PASS stale 390px session", findings["old_tab_board_390"])
+
         # (e) Navigate back and re-enter recovery -> verify success banner does NOT linger -> replay key #2.
         dialog_d.get_by_role("button", name="返回", exact=True).click()
         dialog_d.get_by_role("button", name="忘记密码？", exact=True).click()
@@ -873,11 +852,11 @@ def run_verification(origin: str, shots_dir: Path | None):
         assert key_dup_r.value.status == 400, f"replayed recovery key expected 400, got {key_dup_r.value.status}"
         key_dup_alert = dialog_d.locator('form.sp-recover [role="alert"]')
         expect(key_dup_alert).to_be_visible()
-        findings["replayed_recovery_key_alert"] = key_dup_alert.inner_text().strip()
+        expect(key_dup_alert).to_contain_text("恢复码无效")
         check_no_overflow(page_d, "390-light-replayed-key")
         if shots_dir is not None:
-            redacted_screenshot(page_d, shots_dir / "recovery-390-reset.png", redactions)
-        print(f"PASS consumed recovery key replay rejected (400): {findings['replayed_recovery_key_alert']}")
+            redacted_screenshot(page_d, shots_dir / "recovery-390-reset.png")
+        print("PASS consumed recovery key rejected (400)")
 
         # Verify password was NOT overwritten by replayed key; pw3 works, pw2 and pw_dup_key fail.
         login_via_dialog(page_d, username, pw2, expect_ok=False)
@@ -887,21 +866,6 @@ def run_verification(origin: str, shots_dir: Path | None):
         expect(page_d.locator(".sc-keys").get_by_role("button", name="生成恢复码", exact=True)).to_be_visible()
         print("PASS password unchanged by replay; pw3 logs in and recovery key is permanently consumed")
         ctx_d.close()
-
-        # (f) Trigger write in 390px old logged-in tab after recovery-code reset and capture redacted screenshot.
-        old_note = page_old_390.locator(".pb-note-field textarea")
-        old_note.fill("390窄屏旧窗口写入测试")
-        with page_old_390.expect_response(lambda r: urlsplit(r.url).path == "/api/boards" and r.request.method == "POST") as old_390_r:
-            page_old_390.locator(".pb-note-save").click()
-        assert old_390_r.value.status == 401
-        expect(page_old_390.locator(".pb-inline-error")).to_be_visible()
-        assert page_old_390.locator(".pb-saved-mark").count() == 0
-        check_no_overflow(page_old_390, "390-light-old-tab-error")
-        page_old_390.locator(".pb-inline-error").scroll_into_view_if_needed()
-        if shots_dir is not None:
-            redacted_screenshot(page_old_390, shots_dir / "recovery-390-old-tab.png", redactions)
-        ctx_old_390.close()
-        print("PASS 390px old tab rejected stale write (401) without false 'saved' notice")
 
         # ------------------------------------------------------------------
         # SCENARIO 3: 390px light & dark keyboard walkthrough + focus ring checks
@@ -913,8 +877,8 @@ def run_verification(origin: str, shots_dir: Path | None):
         )
         findings["keyboard_390_light"] = kb_light
         findings["keyboard_390_dark"] = kb_dark
-        print(f"PASS 390px keyboard walkthrough (light): {kb_light}")
-        print(f"PASS 390px keyboard walkthrough (dark):  {kb_dark}")
+        for theme, result in (("light", kb_light), ("dark", kb_dark)):
+            print(f"PASS 390px keyboard {theme}, focus-ring observations={len(result['missing_focus_rings'])}")
 
     assert not errors, f"unexpected browser/network errors: {errors}"
     return findings
@@ -936,12 +900,23 @@ def main():
         else:
             raise SystemExit("Refusing to write screenshots inside the git repository.")
 
+    # Playwright API debugging can echo field values into the terminal.
+    for key in ("DEBUG", "PWDEBUG"):
+        os.environ.pop(key, None)
     with HELPER.fixture() as origin:
         print("Started isolated site fixture")
         findings = run_verification(origin, shots_dir)
-    print("SUMMARY findings:", findings)
+    print("SUMMARY stale sessions", {k: v for k, v in findings.items() if k.startswith("old_tab_")})
     print("PASS recovery verification and fixture shutdown")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        # Playwright assertions and call logs can contain filled values or page text.
+        lines = [
+            frame.lineno for frame in traceback.extract_tb(error.__traceback__)
+            if Path(frame.filename).resolve().parent == SCRIPT_DIR
+        ]
+        raise SystemExit(f"FAIL recovery verification at lines {lines[-5:]} ({type(error).__name__})") from None
