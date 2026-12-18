@@ -1,0 +1,20 @@
+{
+  "slug": "code-diff",
+  "name": "CodeDiff",
+  "title": "代码差异对比器",
+  "summary": "逐行对比修改前后的文本，支持并排与统一视图、差异块键盘跳转、折叠未修改上下文与复制改后完整代码。",
+  "category": "code",
+  "tags": [
+    "代码差异",
+    "diff",
+    "对比",
+    "代码评审",
+    "行号",
+    "code diff",
+    "unified diff",
+    "split view"
+  ],
+  "author": "lmy-0311",
+  "license": "MIT",
+  "entry": "index.tsx"
+}
