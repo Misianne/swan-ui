@@ -30,7 +30,7 @@ When filling out the [bug report form](https://github.com/ithtelab/swan-ui/issue
 ```markdown
 - Suggested severity: Blocker / Regression (Major) / Suggestion (confirmed by maintainers)
 - Build or version: <commit SHA or build identifier, e.g. 8c485fc>
-- Page path: <relative path without account identifiers or query strings, e.g. /components>
+- Page path: <relative path without account identifiers or query strings, e.g. /en/components>
 - Screen and environment: <viewport W × H / device type / browser and version / light or dark theme / UI language>
 - Steps to reproduce:
   1. <starting page and synthetic initial state>
@@ -47,18 +47,18 @@ For backend endpoint checks or local rehearsal runs, see the [backend review gui
 
 All three examples below are **hypothetical templates** (not confirmed bugs on `main`) showing how to format different severity levels against the current site UI using synthetic placeholders. Replace every placeholder with your own redacted observations before submitting.
 
-### Example 1 (hypothetical): Blocker — mobile expandable "Filters" keyboard return and focus loss
+### Example 1 (hypothetical): Blocker — mobile expandable "Advanced filters" keyboard return and focus loss
 
 ```markdown
 - Suggested severity: Blocker
 - Build or version: <actual commit SHA, e.g. 8c485fc (local rehearsal synthetic build)>
-- Page path: /components
+- Page path: /en/components
 - Screen and environment: 390 × 844 / mobile viewport (external keyboard navigation) / Chromium <version> / dark theme / English
 - Steps to reproduce:
-  1. Open /components in a 390 × 844 dark viewport with the default synthetic component catalog loaded.
-  2. Press Tab to reach the in-page expandable "Filters" trigger button and press Enter to expand the filter panel.
+  1. Open /en/components in a 390 × 844 dark viewport with the default synthetic component catalog loaded.
+  2. Press Tab to reach the in-page expandable "Advanced filters" trigger button and press Enter to expand the filter panel.
   3. Press Tab through the expanded filter controls, then press Esc to collapse the panel.
-- Expected result: Pressing Esc should collapse the in-page filter panel and return keyboard focus cleanly to the "Filters" trigger button so keyboard users can continue navigating the list.
+- Expected result: Pressing Esc should collapse the in-page filter panel and return keyboard focus cleanly to the "Advanced filters" trigger button so keyboard users can continue navigating the list.
 - Actual result: <fill in observed behavior, e.g. Esc collapses the panel but focus drops to document body, plus observed reproduction count such as 2/2>
 - Temporary fallback / workaround: None with keyboard alone; touch tapping page controls or reloading resets the view (clearing selected filters).
 ```
@@ -68,15 +68,15 @@ All three examples below are **hypothetical templates** (not confirmed bugs on `
 ```markdown
 - Suggested severity: Regression / Major
 - Build or version: <actual commit SHA, e.g. 8c485fc (local rehearsal synthetic build)>
-- Page path: /components
+- Page path: /en/components
 - Screen and environment: 1440 × 900 / desktop / Firefox <version> / light theme / English
 - Steps to reproduce:
   1. Open browser DevTools Network panel and block or simulate offline only for local /api/gallery requests before opening the page (do not enter a search term, which paginates local results, and avoid prefetched next pages).
-  2. Visit unfiltered /components for the first time and wait for the load-failure banner and "Retry" button to appear.
+  2. Visit unfiltered /en/components for the first time and wait for the load-failure banner and "Retry" button to appear.
   3. Remove the block/offline rule for local /api/gallery and click "Retry".
 - Expected result: Clicking "Retry" after reconnecting should send a fresh GET /api/gallery request, load the synthetic catalog, and clear the error banner.
 - Actual result: <fill in observed DevTools request count, HTTP status code, whether the error banner clears, and observed reproduction count>
-- Temporary fallback / workaround: Reload /components manually after reconnecting to fetch the catalog.
+- Temporary fallback / workaround: Reload /en/components manually after reconnecting to fetch the catalog.
 ```
 
 ### Example 3 (hypothetical): Suggestion — rapid double-click save feedback and request-count check on slow networks
