@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { GlassButton, GlassTabs } from '@/components/liquid-glass'
-import { LOCALES, brand, type Locale } from '../../i18n'
+import type { Locale } from '../../i18n'
+import { usePublicShare } from '../../share-head'
+import { projectSummary } from '../../share-summary'
 import { AgentCopy } from '../../ai-prompt'
 import { SaveComponent } from '../../account'
 import { Icon } from '../../space/controls'
@@ -12,76 +14,6 @@ import { projectHtml, showcaseCopy } from './source'
 import './shell.css'
 
 type Props = { id: string; locale: Locale }
-
-type ManagedMeta = {
-  tag: 'meta' | 'link'
-  key: 'name' | 'property' | 'rel' | 'hreflang'
-  value: string
-  attr: 'content' | 'href'
-  next: string
-  node?: HTMLElement
-  created: boolean
-  previous?: string
-}
-
-function useProjectMeta(project: Example, locale: Locale) {
-  const title = project.title[locale] + ' · ' + brand(locale)
-  const url = exampleUrl(project.id, locale)
-  const description = project.summary[locale]
-  useEffect(() => {
-    const previousTitle = document.title
-    const targets: ManagedMeta[] = [
-      { tag: 'meta', key: 'name', value: 'description', attr: 'content', next: description, created: false },
-      { tag: 'meta', key: 'property', value: 'og:title', attr: 'content', next: project.title[locale], created: false },
-      { tag: 'meta', key: 'property', value: 'og:description', attr: 'content', next: description, created: false },
-      { tag: 'meta', key: 'property', value: 'og:url', attr: 'content', next: url, created: false },
-      { tag: 'meta', key: 'name', value: 'twitter:title', attr: 'content', next: project.title[locale], created: false },
-      { tag: 'meta', key: 'name', value: 'twitter:description', attr: 'content', next: description, created: false },
-      { tag: 'link', key: 'rel', value: 'canonical', attr: 'href', next: url, created: false },
-      ...LOCALES.map(language => ({
-        tag: 'link' as const, key: 'hreflang' as const, value: language, attr: 'href' as const,
-        next: exampleUrl(project.id, language), created: false,
-      })),
-      { tag: 'link', key: 'hreflang', value: 'x-default', attr: 'href', next: url, created: false },
-    ]
-    for (const target of targets) {
-      const selector = target.tag === 'link'
-        ? target.key === 'rel' ? 'link[rel="' + target.value + '"]' : 'link[rel="alternate"][hreflang="' + target.value + '"]'
-        : target.tag + '[' + target.key + '="' + target.value + '"]'
-      const existing = document.head.querySelector<HTMLElement>(selector)
-      if (existing) {
-        target.node = existing
-        target.previous = existing.getAttribute(target.attr) ?? undefined
-        existing.setAttribute(target.attr, target.next)
-      } else {
-        const created = document.createElement(target.tag)
-        if (target.tag === 'link') {
-          created.setAttribute('rel', target.key === 'rel' ? target.value : 'alternate')
-          if (target.key === 'hreflang') created.setAttribute('hreflang', target.value)
-        } else created.setAttribute(target.key, target.value)
-        created.setAttribute(target.attr, target.next)
-        document.head.appendChild(created)
-        target.node = created
-        target.created = true
-      }
-    }
-    document.title = title
-    return () => {
-      document.title = previousTitle
-      for (const target of targets) {
-        if (!target.node) continue
-        if (target.created) target.node.remove()
-        else if (target.previous === undefined) target.node.removeAttribute(target.attr)
-        else target.node.setAttribute(target.attr, target.previous)
-      }
-    }
-  }, [description, url, project.id, project.title, title])
-}
-
-function ProjectMeta({ project, locale }: { project: Example; locale: Locale }) {
-  useProjectMeta(project, locale)
-  return null
-}
 
 function shortTitle(project: Example, locale: Locale) {
   return project.title[locale].split('·')[0].trim() || project.title[locale]
@@ -219,6 +151,7 @@ export function ProjectDetail({ id, locale }: Props) {
     const timer = window.setTimeout(() => setNotice(''), 2400)
     return () => window.clearTimeout(timer)
   }, [notice])
+  usePublicShare(project && html ? projectSummary(locale, project) : undefined)
   if (!project || !html) return null
   const title = project.title[locale]
   const options = [
@@ -264,7 +197,6 @@ export function ProjectDetail({ id, locale }: Props) {
     }
   }
   return <>
-    <ProjectMeta project={project} locale={locale} />
     <header>
       <div className="sw-heading">
         <h1 dir="auto" className="font-display">{title}</h1>

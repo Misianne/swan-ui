@@ -1,7 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassLens, GlassTabs } from '@/components/liquid-glass'
 import { SwanSelect } from '@/site/controls/choice'
-import { brand, dashboardPath, localizedPath, type Locale } from '../i18n'
+import { dashboardPath, localizedPath, type Locale } from '../i18n'
+import { usePublicShare } from '../share-head'
+import { collectionSummary } from '../share-summary'
 import { ApiIssue, api, notifyPublication, useData, type Desk, type Edition, type Kind, type Work } from './model'
 import { Badge, PortalInput } from './portal'
 import { Avatar, Dialog, PassivePreview, WorkPreview } from './preview'
@@ -1046,6 +1048,7 @@ export function PublicCollections({
 
   const activeId = controlled ? selectedId : dismissed ? '' : routeId
   const active = collections.find(collection => collection.id === activeId)
+  usePublicShare(collectionSummary(locale, hub, activeId || ''))
   const filtered = collections.filter(collection => filter === 'all' || (collection.kind === 'topic' ? 'topic' : 'portfolio') === filter)
 
   useEffect(() => {
@@ -1245,14 +1248,6 @@ export function PublicCollection({
   useEffect(() => {
     setShareState('')
   }, [current.id])
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return
-    const before = document.title
-    const label = current.title + ' · ' + brand(locale)
-    document.title = label
-    return () => { if (document.title === label) document.title = before }
-  }, [current.title, locale])
 
   async function share() {
     try {
