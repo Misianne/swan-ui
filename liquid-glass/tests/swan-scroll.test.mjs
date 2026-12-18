@@ -141,6 +141,17 @@ async function mountScroll({
     disconnect() { observerDisconnected = true }
   }
 
+  let mutationCallback
+  class FakeMutationObserver {
+    constructor(cb) { mutationCallback = cb }
+    observe(target, options) {
+      assert.equal(target, body)
+      assert.ok(options.subtree && options.childList && options.attributes)
+      assert.ok(options.attributeFilter.includes('style'))
+    }
+    disconnect() { mutationCallback = undefined }
+  }
+
   const setTimeoutFn = (cb, delay = 0) => {
     counts.setTimeout++
     const id = nextTimerId++
@@ -179,6 +190,7 @@ async function mountScroll({
     document,
     window: windowObj,
     ResizeObserver: FakeResizeObserver,
+    MutationObserver: FakeMutationObserver,
     requestAnimationFrame: requestAnimationFrameFn,
     cancelAnimationFrame: cancelAnimationFrameFn,
     clearTimeout: clearTimeoutFn,
@@ -251,6 +263,11 @@ async function mountScroll({
     fireResizeObserver() {
       resizeCallback?.([])
     },
+    mutate(...targets) {
+      mutationCallback?.(targets.map(target => ({ target })))
+    },
+    fireContentEvent(type, target) { emit(windowListeners, type, { target }) },
+    observesMutations: () => !!mutationCallback,
     fireTrack(type, event) {
       emit(trackListeners, type, event)
     },
@@ -357,6 +374,79 @@ test('只有溢出区增减时，在滚动停止后合并校准一次，回到�
   env.unmount()
   assert.equal(env.pendingFrameCount(), 0)
   assert.equal(env.pendingTimerCount(), 0)
+})
+
+test('页面静止时溢出区出现、增高和收回，轨道同步显示、定位及隐藏', async () => {
+  const env = await mountScroll({ scrollHeight: 800 })
+  const content = {}
+  assert.ok(env.attributes.has('data-empty'))
+  env.resetCounts()
+  env.mutate(env.track, env.thumb)
+  env.fireContentEvent('transitionend', env.thumb)
+  assert.equal(env.pendingTimerCount(), 0)
+  env.state.scrollHeight = 4000
+  env.mutate(env.thumb, content)
+  for (let i = 0; i < 60; i++) env.mutate(content)
+  assert.equal(env.counts.setTimeout, 1)
+  assert.equal(env.counts.pageScrollHeight, 0)
+  env.advanceTime(500)
+  env.flushFrames()
+  assert.equal(env.counts.pageScrollHeight, 1)
+  assert.equal(env.attributes.has('data-empty'), false)
+  assert.equal(env.thumb.style.height, '152px')
+
+  env.fireScroll(1200)
+  env.advanceTime(920)
+  env.flushFrames()
+  env.state.scrollHeight = 8000
+  env.mutate(content)
+  env.advanceTime(500)
+  env.flushFrames()
+  assert.equal(env.thumb.style.height, '76px')
+  assert.equal(env.thumb.style.transform, 'translate3d(0,114.00px,0)')
+  env.fireScroll(0)
+  env.advanceTime(920)
+  env.flushFrames()
+  env.state.scrollHeight = 800
+  env.mutate(content)
+  env.advanceTime(500)
+  env.flushFrames()
+  assert.ok(env.attributes.has('data-empty'))
+  assert.equal(env.pendingTimerCount(), 0)
+  env.unmount()
+})
+
+test('溢出复查复用滚动结束与尺寸更新，不在滚动期间测量或在卸载后继续调度', async () => {
+  const env = await mountScroll()
+  const content = {}
+  env.resetCounts()
+  env.mutate(content)
+  env.fireScroll(100)
+  env.mutate(content)
+  env.advanceTime(500)
+  env.flushFrames()
+  assert.equal(env.counts.pageScrollHeight, 0)
+  env.advanceTime(420)
+  env.flushFrames()
+  assert.equal(env.counts.pageScrollHeight, 1)
+
+  env.fireContentEvent('load', content)
+  env.fireResizeObserver()
+  env.flushFrames()
+  env.advanceTime(500)
+  env.flushFrames()
+  assert.equal(env.counts.pageScrollHeight, 2)
+  env.state.scrollHeight = 8000
+  env.fireContentEvent('transitionend', content)
+  env.advanceTime(500)
+  env.flushFrames()
+  assert.equal(env.thumb.style.height, '76px')
+  env.mutate(content)
+  assert.equal(env.pendingTimerCount(), 1)
+  env.unmount()
+  assert.equal(env.observesMutations(), false)
+  assert.equal(env.pendingTimerCount(), 0)
+  assert.equal(env.pendingFrameCount(), 0)
 })
 
 test('内容尺寸变更、越界滚动自愈与零高度视口均保持准确状态', async () => {
