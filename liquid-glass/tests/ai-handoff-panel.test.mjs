@@ -29,7 +29,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
 // A tiny hook runtime: Panel renders into plain element records, so the rows it
 // draws, the keys it walks and the presses it locks can be read without a browser.
-function open({ locale = 'zh', grouped = false, send, clipboard } = {}) {
+function open({ locale = 'zh', grouped = false, send, clipboard, image, revoke = false } = {}) {
   const slots = []
   let cursor = 0
   let effects = []
@@ -67,10 +67,6 @@ function open({ locale = 'zh', grouped = false, send, clipboard } = {}) {
       Root: 'PopoverRoot', Anchor: 'PopoverAnchor', Content: 'PopoverContent',
       Portal: props => ({ type: 'PopoverPortal', props: {}, children: props.children }),
     },
-    Toolbar: 'Toolbar',
-    GlassButtonGroup: 'GlassButtonGroup',
-    GlassButtonGroupItem: 'GlassButtonGroupItem',
-    GlassButtonGroupSeparator: 'GlassButtonGroupSeparator',
     Glyph: 'Glyph',
     Mark: 'Mark',
     localizedPath: path => path,
@@ -83,7 +79,11 @@ function open({ locale = 'zh', grouped = false, send, clipboard } = {}) {
     registry,
     prompt: () => 'PROMPT',
     getCLI: () => 'curl --fail -o swan.tsx "https://example.test/api/ai/file"',
-    describe: async () => { calls.described++; return asset },
+    describe: async () => {
+      calls.described++
+      if (revoke && calls.described > 1) throw new scope.Unavailable()
+      return asset
+    },
     source: async (id, locale, path, signal) => { calls.sourced++; return send ? send(signal) : 'export const GlassButton = 1\n' },
     download: (blob, name) => calls.downloaded.push(name),
     preview: async () => new Blob([]),
@@ -105,7 +105,7 @@ function open({ locale = 'zh', grouped = false, send, clipboard } = {}) {
     HTMLElement: class HTMLElement {},
     HTMLTextAreaElement: class HTMLTextAreaElement {},
     CustomEvent: class CustomEvent { constructor(type) { this.type = type } },
-    AbortController,
+    AbortController, Blob,
     setTimeout,
     clearTimeout,
   }
@@ -115,7 +115,7 @@ function open({ locale = 'zh', grouped = false, send, clipboard } = {}) {
     effects = []
     return Panel({
       id: asset.id, title: asset.title, locale, anchor, quick: false, grouped,
-      image: undefined, example: undefined, panelId: 'panel', initialFocus: undefined,
+      image, example: undefined, panelId: 'panel', initialFocus: undefined,
       interactive() {}, done: message => calls.done.push(message),
     })
   }
@@ -163,54 +163,50 @@ function text(value) {
 const find = (tree, type) => nodes(tree).filter(node => node.type === type)
 const row = (tree, className) => nodes(tree).find(node => String(node.props?.className ?? '').includes(className))
 const content = tree => nodes(tree).find(node => node.type === 'PopoverContent')
-const items = group => kids(group).filter(child => child && child.type === 'GlassButtonGroupItem')
-const glyph = node => kids(node).find(child => child && child.type === 'Glyph')?.props?.name
+const items = group => kids(group).filter(child => child?.type === 'button')
+const glyph = node => kids(node).find(child => child?.type === 'Glyph')?.props?.name
+const commands = tree => find(tree, 'button').filter(item => item.props.className?.includes('ah-command'))
+const files = tree => items(row(tree, 'ah-actions'))
 
-test('相邻命令共用一个堆叠玻璃命令组，组件卡片和整页案例各渲染一次', async () => {
+test('两种入口的命令、文件及工具共用普通行，没有玻璃底座、画布或行内分隔线', async () => {
   for (const grouped of [false, true]) {
     const view = open({ grouped })
     await view.settle()
     const tree = view.render()
-    const commands = find(tree, 'GlassButtonGroup').find(group => group.props.orientation === 'vertical')
-    assert.ok(commands, 'the commands share one stacked body')
-    assert.match(commands.props.className, /\bah-commands\b/)
-    assert.match(commands.props.className, /bg-surface/)
-    // Copy prompt, save and the install command sit in that one body; a preview
-    // row joins them only when the card has an image.
-    const rows = items(commands)
-    assert.deepEqual(rows.map(item => item.props.className), ['ah-command', 'ah-command', 'ah-command'])
-    assert.deepEqual(rows.map(item => glyph(item)), ['copy', 'save', 'cli'])
-    assert.deepEqual(rows.map(item => text(item)), [words('zh').quick, words('zh').saveLibrary, words('zh').cli])
-    assert.deepEqual(rows.map(item => item.props.disabled), [false, false, false])
-    // A grouped trigger's context crosses the portal. The outer Toolbar owns
-    // aria-orientation and arrow keys when the glass body becomes a group.
-    const bars = find(tree, 'Toolbar')
-    assert.deepEqual(bars.map(bar => bar.props.orientation), grouped ? ['vertical', 'horizontal'] : [])
-    for (const bar of bars) assert.equal(kids(bar)[0].props.orientation, bar.props.orientation)
-    // No row draws a canvas of its own.
-    assert.equal(find(tree, 'GlassButton').length, 0)
-    assert.doesNotMatch(source, /<GlassButton\b/)
-    assert.doesNotMatch(source, /GlassLayer|<canvas/)
+    const rows = commands(tree)
+    assert.deepEqual(rows.map(glyph), ['copy', 'save', 'cli'])
+    assert.deepEqual(rows.map(text), [words('zh').quick, words('zh').saveLibrary, words('zh').cli])
+    const tools = find(tree, 'button').filter(item => item.props.className?.includes('ah-tool'))
+    for (const item of [...rows, files(tree)[0], ...tools]) {
+      assert.equal(item.props.type, 'button')
+      assert.match(item.props.className, /\bah-option\b/)
+      assert.equal(item.props.disabled, false)
+    }
+    assert.equal(row(tree, 'ah-actions').props.role, 'group')
+    assert.equal(row(tree, 'ah-actions').props['aria-label'], words('zh').files)
+    assert.doesNotMatch(source, /GlassButton|GlassLayer|<canvas|<hr\b|role="separator"/)
+    assert.doesNotMatch(css, /\.ah-actions[^{]*\{[^}]*(?:box-shadow|backdrop-filter|background:)/)
   }
 })
 
-test('整页与卡片的命令组都跟随五语文案，且没有逐项画布', async () => {
+test('五语下普通入口和分组入口保留命令顺序与可选预览图操作', async () => {
   for (const locale of LOCALES) {
     for (const grouped of [false, true]) {
-      const view = open({ locale, grouped })
+      const view = open({ locale, grouped, image: '/preview.png' })
       await view.settle()
-      const commands = find(view.render(), 'GlassButtonGroup').find(group => group.props.orientation === 'vertical')
-      assert.deepEqual(items(commands).map(item => text(item)), [words(locale).quick, words(locale).saveLibrary, words(locale).cli], locale)
+      const t = words(locale)
+      assert.deepEqual(commands(view.render()).map(text), [t.quick, t.saveLibrary, t.image, t.cli], locale)
     }
   }
 })
 
-test('文件工具栏仍是一条玻璃按钮组，长文件名收在省略号后并保留完整路径', async () => {
+test('文件操作共用一行，保留文件全路径与独立选择、下载入口', async () => {
   const view = open()
   await view.settle()
   const tree = view.render()
-  const files = find(tree, 'GlassButtonGroup').find(group => group.props.orientation !== 'vertical')
-  const [name, choose] = items(files)
+  const [name, choose, download] = files(tree)
+  assert.equal(download.props['aria-label'], words('zh').download)
+  assert.deepEqual(files(tree).map(glyph), ['code', 'arrow', 'download'])
   assert.equal(name.props.className, 'ah-option')
   assert.equal(name.props.title, `${words('zh').copy} · ${primary(asset)}`)
   assert.equal(name.props['aria-label'], `${words('zh').copy} · ${primary(asset)}`)
@@ -226,7 +222,7 @@ test('选择文件与工具列表保持紧凑的整行选择语义', async () =>
   const view = open()
   await view.settle()
   const tree = view.render()
-  const choose = items(find(tree, 'GlassButtonGroup').find(group => group.props.orientation !== 'vertical'))
+  const choose = files(tree)
     .find(item => item.props['data-swan-hint'] === words('zh').choose)
   await view.press(choose)
   const listed = view.render()
@@ -234,7 +230,11 @@ test('选择文件与工具列表保持紧凑的整行选择语义', async () =>
   assert.deepEqual(names.map(node => node.type), ['button', 'button'])
   assert.deepEqual(names.map(node => node.props['aria-pressed']), [true, false])
   assert.deepEqual(names.map(node => node.props['data-current']), [true, undefined])
-  assert.equal(find(listed, 'GlassButtonGroup').length, 0, 'no glass per file name')
+  await view.press(names[1])
+  const [selected, , download] = files(view.render())
+  assert.equal(text(selected), 'style.css')
+  await view.press(download)
+  assert.deepEqual(view.calls.downloaded, ['style.css'])
 
   const tools = nodes(tree).filter(node => String(node.props?.className ?? '').includes('ah-tool'))
   assert.equal(tools.length, targets.length)
@@ -282,14 +282,34 @@ test('方向键、Home、End 跳过禁用行并首尾相接，其他键不拦截
   assert.equal(ignored.defaultPrevented, false)
   assert.equal(key('ArrowDown', new view.HTMLTextAreaElement()).defaultPrevented, false)
   const file = new view.HTMLElement()
-  for (const arrow of ['ArrowLeft', 'ArrowRight']) {
-    file.matches = () => false
-    assert.equal(key(arrow, file).stopped, false, 'the enabled file toolbar handles horizontal navigation')
-    file.matches = selector => selector.includes('[aria-disabled=true]')
-    const blocked = key(arrow, file)
-    assert.equal(blocked.stopped, true, 'the SDK must not move focus among disabled files')
-    assert.equal(blocked.defaultPrevented, true)
-    assert.equal(key(arrow, new view.HTMLTextAreaElement()).defaultPrevented, false)
+  file.closest = () => null
+  assert.equal(key('ArrowRight', file).stopped, false, 'horizontal arrows only move within the file row')
+  const third = { focus() { view.document.activeElement = this } }
+  file.closest = css => css === '.ah-actions' ? { querySelectorAll: () => [first, second, third] } : null
+  view.document.activeElement = first
+  assert.equal(key('ArrowLeft', file).stopped, true)
+  assert.equal(view.document.activeElement, third, 'wraps to download')
+  key('ArrowRight', file)
+  assert.equal(view.document.activeElement, first, 'wraps to the filename')
+  key('ArrowRight', file)
+  assert.equal(view.document.activeElement, second, 'moves to file selection')
+  file.closest = () => ({ querySelectorAll: () => [] })
+  assert.equal(key('ArrowRight', file).defaultPrevented, true)
+  assert.equal(view.document.activeElement, second, 'disabled files cannot take focus')
+  assert.equal(key('ArrowLeft', new view.HTMLTextAreaElement()).defaultPrevented, false)
+})
+
+test('菜单打开后权限被撤回时阻止复制、保存和下载命令，显示普通重试行', async () => {
+  for (const command of ['copy', 'save', 'cli', 'photo']) {
+    const view = open({ image: '/preview.png', revoke: true })
+    await view.settle()
+    await view.press(commands(view.render()).find(item => glyph(item) === command))
+    const tree = view.render()
+    assert.equal(view.calls.described, 2)
+    assert.equal(view.calls.copied.length + view.calls.saved.length + view.calls.downloaded.length, 0)
+    assert.equal(text(row(tree, 'ah-notice')), words('zh').blocked)
+    assert.deepEqual(commands(tree).map(glyph), ['retry'])
+    assert.equal(files(tree).length, 0)
   }
 })
 
@@ -298,7 +318,7 @@ test('请求未返回时连点只发出一次，回来后再点才发第二次',
   const view = open({ send: () => new Promise(resolve => { release = resolve }) })
   await view.settle()
   const tree = view.render()
-  const copy = row(tree, 'ah-option')
+  const [copy] = files(tree)
   copy.props.onClick({ stopPropagation() {} })
   copy.props.onClick({ stopPropagation() {} })
   await tick()
@@ -306,7 +326,9 @@ test('请求未返回时连点只发出一次，回来后再点才发第二次',
   assert.equal(view.calls.sourced, 1, 'one read for two presses')
   // While it runs every row is disabled, so the next press has nothing to reach.
   const waiting = view.render()
-  assert.equal(find(waiting, 'GlassButtonGroup').flatMap(items).every(item => item.props.disabled === true), true)
+  const locked = [...commands(waiting), ...files(waiting)]
+  assert.equal(locked.length, 6)
+  assert.equal(locked.every(item => item.props.disabled === true), true)
   assert.equal(nodes(waiting).filter(node => String(node.props?.className ?? '').includes('ah-tool')).every(node => node.props.disabled === true), true)
   release('export const GlassButton = 1\n')
   await tick()
@@ -323,7 +345,7 @@ test('请求未返回时连点只发出一次，回来后再点才发第二次',
 test('剪贴板不可用时转入手动复制并说明原因，不当作失败', async () => {
   const view = open({ clipboard: async () => { throw new Error('blocked') } })
   await view.settle()
-  const copy = row(view.render(), 'ah-option')
+  const [copy] = files(view.render())
   copy.props.onClick({ stopPropagation() {} })
   await tick()
   await tick()
@@ -332,9 +354,9 @@ test('剪贴板不可用时转入手动复制并说明原因，不当作失败',
   assert.equal(field.props['aria-label'], words('zh').manual)
   assert.equal(field.props.value, 'export const GlassButton = 1\n')
   assert.equal(text(nodes(tree).find(node => node.type === 'p' && String(node.props?.className ?? '').includes('ah-notice'))), words('zh').manual)
-  const select = nodes(tree).find(node => node.type === 'GlassButtonGroupItem' && glyph(node) === 'copy')
+  const select = nodes(tree).find(node => node.type === 'button' && glyph(node) === 'copy')
   assert.equal(text(select), words('zh').all)
-  assert.equal(find(tree, 'GlassButton').length, 0)
+  assert.equal(select.props.className, 'ah-option ah-command')
   assert.equal(view.calls.done.length, 0, 'the panel stays open on the manual text')
 })
 
@@ -342,10 +364,10 @@ test('五语下存入本机库都有已保存标记与说明文字', async () =>
   for (const locale of LOCALES) {
     const view = open({ locale })
     await view.settle()
-    const save = nodes(view.render()).find(node => node.type === 'GlassButtonGroupItem' && glyph(node) === 'save')
+    const save = nodes(view.render()).find(node => node.type === 'button' && glyph(node) === 'save')
     await view.press(save)
     const tree = view.render()
-    const marked = nodes(tree).find(node => node.type === 'GlassButtonGroupItem' && glyph(node) === 'check')
+    const marked = nodes(tree).find(node => node.type === 'button' && glyph(node) === 'check')
     assert.ok(marked, locale)
     assert.equal(marked.props['data-saved'], true, locale)
     assert.equal(text(marked), words(locale).saveLibrary, locale)
@@ -357,17 +379,10 @@ test('五语下存入本机库都有已保存标记与说明文字', async () =>
 })
 
 test('手动复制、预览图与重试落在同一行样式里，裁剪与逐层 Esc 不变', async () => {
-  // Each single-action view reuses a stacked group row instead of a lone button.
-  assert.doesNotMatch(source, /ah-option bg-surface/)
-  for (const label of ['t.all', 't.saveImage', 't.retry']) {
-    assert.match(source, new RegExp(`label=\\{${label.replace('.', '\\.')}\\}[^>]*vertical`))
-  }
-  // The tray keeps the sheet width and the scrolling body that stop a row being cut off.
   assert.match(css, /\.ah-panel\[data-sheet\] \{\s*width:min\(420px,calc\(100vw - 24px\)\)/)
   assert.match(css, /\.ah-panel \.ah-scroll \{[^}]*max-height:[^}]*overflow-y:auto/s)
-  assert.match(css, /\.ah-commands > button \{[^}]*height:auto[^}]*overflow-wrap:anywhere/s)
-  // GlassSwap wraps a changed icon in a span after the first successful save.
-  assert.match(css, /\.ah-commands > button\[data-saved\] svg:first-child \{[^}]*color:var\(--kind-new\)/)
+  assert.match(css, /\.ah-panel \.ah-option \{[^}]*min-height:var\(--ah-row\)[^}]*overflow-wrap:anywhere/s)
+  assert.match(css, /\.ah-option\[data-saved\] > svg:first-child \{[^}]*color:var\(--kind-new\)/)
   // Esc unwinds one layer at a time and hands focus back to the entry.
   assert.match(source, /onEscapeKeyDown=\{e=>\{if\(files\|\|manual\|\|photo\)\{e\.preventDefault\(\);reset\(\)\}\}\}/)
   assert.match(source, /onCloseAutoFocus=\{e=>\{e\.preventDefault\(\);if\(refocus\.current&&anchor\.isConnected\)anchor\.focus/)
