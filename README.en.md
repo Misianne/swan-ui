@@ -24,6 +24,8 @@ Explore working components, try full pages, then remix them in the live editor.
 
 <p align="center"><strong><a href="backend/README.en.md">Try the new backend</a></strong> · <a href="docs/backend/migration-map.en.md">Migration map</a> · <a href="docs/backend/review.en.md">Review and improve</a></p>
 
+<p align="center"><strong><a href="https://github.com/ithtelab/swan-ui/issues/337">V1.0 release progress</a></strong> · <a href="https://github.com/ithtelab/swan-ui/milestones">Six milestones</a> · <a href="docs/v1-progress.en.md">How progress is counted</a></p>
+
 ## Explore the site
 
 <p align="center">
