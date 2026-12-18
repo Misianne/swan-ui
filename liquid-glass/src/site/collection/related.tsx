@@ -9,6 +9,7 @@ import {ResourceCard,titleFor} from '../space/tile'
 import {useData,type Resource} from '../space/model'
 import {SaveComponent} from '../account'
 import {applyRecommendationControls,useRecommendationPreferences,type RecommendationView} from './search-preferences'
+import {planFocusAfterDismiss,shouldManageDismissFocus,type DismissFocusPlan} from './related-focus'
 import './related.css'
 
 const copy={
@@ -79,14 +80,46 @@ export function Related({id,locale,fallback}:{id:string;locale:Locale;fallback?:
   const [lastHidden,setLastHidden]=useState<{id:string;title:string}|null>(null)
   const rec=useRecommendationPreferences()
   const panelId=useId()
+  const sectionRef=useRef<HTMLElement>(null)
   const toggle=useRef<HTMLButtonElement>(null)
+  const undoRef=useRef<HTMLButtonElement>(null)
+  const restoreAllRef=useRef<HTMLButtonElement>(null)
+  const pendingFocus=useRef<{sourceId:string;plan:DismissFocusPlan}|null>(null)
   const [theme]=useTheme()
   const t=copy[locale]
   const recent=!!data?.recent.length&&view==='new'
   const source=recent?data?.recent??[]:data?.items??[]
   const controlled=applyRecommendationControls(source,rec.prefs,recent?'new':'auto')
   const visible=controlled.items
-  const grid=useRelatedSignals(visible.length>0,recent,visible.map(row=>row.item.id).join(','))
+  const visibleSignature=visible.map(row=>row.item.id).join(',')
+  const grid=useRelatedSignals(visible.length>0,recent,visibleSignature)
+  useEffect(()=>{
+    pendingFocus.current=null
+    setLastHidden(null)
+  },[id])
+  useEffect(()=>{
+    const pending=pendingFocus.current
+    if(!pending)return
+    pendingFocus.current=null
+    const section=sectionRef.current
+    const active=typeof document!=='undefined'?document.activeElement:null
+    const focusHasMoved=!!(active&&active!==document.body&&active!==document.documentElement)
+    if(!shouldManageDismissFocus({
+      pendingSourceId:pending.sourceId,
+      currentSourceId:id,
+      personalizationEnabled:rec.prefs.enabled,
+      focusHasMoved,
+    }))return
+    let target:HTMLElement|null=null
+    if(pending.plan.kind==='item'&&section){
+      const buttons=section.querySelectorAll<HTMLElement>('[data-rec-dislike]')
+      for(const btn of buttons){
+        if(btn.getAttribute('data-rec-dislike')===pending.plan.id){target=btn;break}
+      }
+    }
+    if(!target)target=undoRef.current??restoreAllRef.current??toggle.current
+    target?.focus()
+  },[visibleSignature,id,rec.prefs.enabled])
   function escape(event:KeyboardEvent){
     if(open&&event.key==='Escape'&&!event.defaultPrevented&&!event.nativeEvent.isComposing){
       event.preventDefault()
@@ -96,18 +129,31 @@ export function Related({id,locale,fallback}:{id:string;locale:Locale;fallback?:
   }
   if(!data)return failed?fallback??null:null
   if(!data.items.length)return null
-  function dismiss(item:Resource,title:string){
+  function dismiss(item:Resource,title:string,index:number,keyboardTriggered:boolean){
+    if(keyboardTriggered){
+      pendingFocus.current={
+        sourceId:id,
+        plan:planFocusAfterDismiss(
+          visible.map(row=>row.item.id),
+          index,
+          {hasUndo:true,hasRestoreAll:true},
+        ),
+      }
+    }else{
+      pendingFocus.current=null
+    }
     rec.dismiss(item.id)
     setLastHidden({id:item.id,title})
   }
   function undo(){
+    pendingFocus.current=null
     if(!lastHidden)return
     rec.restore(lastHidden.id)
     setLastHidden(null)
   }
   const remembered=rec.prefs.dismissed.length
   const canUndo=lastHidden&&rec.prefs.dismissed.includes(lastHidden.id)
-  return <section className="sw-related sw-suggest" aria-label={t.title}>
+  return <section ref={sectionRef} className="sw-related sw-suggest" aria-label={t.title}>
     <header>
       <h2>{t.title}</h2>
       <div className="sw-suggest-tools">
@@ -149,18 +195,18 @@ export function Related({id,locale,fallback}:{id:string;locale:Locale;fallback?:
     </div>
     {rec.prefs.enabled&&(controlled.hidden>0||canUndo)&&<div className="sw-rec-status" role="status">
       {controlled.hidden>0&&<span>{t.hidden.replace('{n}',String(controlled.hidden))}</span>}
-      {canUndo&&<GlassButton size="sm" onClick={undo}>
+      {canUndo&&<GlassButton ref={undoRef} size="sm" onClick={undo}>
         <span className="sw-rec-label">{t.undo} · <bdi>{lastHidden.title}</bdi></span>
       </GlassButton>}
     </div>}
     {recent&&<p>{t.recent.replace('{days}',String(data.window))}</p>}
-    {visible.length?<div ref={grid} className="sw-grid uc-feed">{visible.map(({item,reason,fresh})=>{
+    {visible.length?<div ref={grid} className="sw-grid uc-feed">{visible.map(({item,reason,fresh},index)=>{
       const title=titleFor(item,locale)
       const dislike=t.dislike.replace('{name}',()=>title)
       const actions=rec.prefs.enabled?<div className="sw-rec-actions">
         <SaveComponent slug={item.id} locale={locale} title={title} recordVisit={false}/>
-        <GlassButtonGroupItem className="sw-rec-dislike px-0!" aria-label={dislike} data-swan-hint={dislike}
-          onClick={()=>dismiss(item,title)}>
+        <GlassButtonGroupItem className="sw-rec-dislike px-0!" data-rec-dislike={item.id} aria-label={dislike} data-swan-hint={dislike}
+          onClick={event=>dismiss(item,title,index,event?.detail===0)}>
           <svg aria-hidden viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">
             <path d="M6 4v16M10 5.5h7.2a2 2 0 0 1 1.94 2.5l-1.35 5.7a2 2 0 0 1-1.94 1.3H10V5.5ZM10 15v4.5"/><path d="M10 5.5 8 4H4v16h4l2-1.5"/>
           </svg>
@@ -171,7 +217,7 @@ export function Related({id,locale,fallback}:{id:string;locale:Locale;fallback?:
         <span className="sw-why">{t[reason]}</span>{item.author&&<> · <bdi>{item.author}</bdi></>}
       </>}/>
     })}</div>:<div className="sw-rec-empty" role="status">
-      <p>{t.empty}</p>{remembered>0&&<GlassButton size="sm" onClick={()=>{rec.clear();setLastHidden(null)}}>{t.restoreAll}</GlassButton>}
+      <p>{t.empty}</p>{remembered>0&&<GlassButton ref={restoreAllRef} size="sm" onClick={()=>{pendingFocus.current=null;rec.clear();setLastHidden(null)}}>{t.restoreAll}</GlassButton>}
     </div>}
   </section>
 }
