@@ -702,6 +702,22 @@ def run_verification(origin: str, shots_dir: Path | None):
         assert mail_code_match, "simulated delivery code not displayed for email reset"
         mail_code = mail_code_match.group(1)
 
+        # Reopen the dialog in the real delivery cooldown. The operator must
+        # not need to send another code or expose the previous one.
+        page_b.keyboard.press("Escape")
+        expect(dialog_b).to_have_count(0)
+        dialog_b = open_sign_in_dialog(page_b)
+        dialog_b.get_by_role("button", name="忘记密码？", exact=True).click()
+        dialog_b.locator('input[type="email"]').fill(email)
+        with page_b.expect_response(lambda r: urlsplit(r.url).path == "/api/reset" and r.request.method == "POST") as reopen_r:
+            dialog_b.get_by_role("button", name="获取验证码", exact=True).click()
+        assert reopen_r.value.status == 200
+        cooling = reopen_r.value.json()
+        assert 0 < cooling["resend"] <= 60 and "demoCode" not in cooling
+        expect(dialog_b.locator('input[name="code"]')).to_be_focused()
+        assert mail_code not in dialog_b.inner_text()
+        print("PASS reopened within cooldown, no second code or disclosure")
+
         dialog_b.locator('input[name="code"]').fill(mail_code)
         dialog_b.locator('input[name="password"]').fill(pw2)
         with page_b.expect_response(lambda r: urlsplit(r.url).path == "/api/reset" and r.request.method == "POST") as reset_r:

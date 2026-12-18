@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { termsVersion } from './community-store.mjs'
 import { mailService } from './member-mail.mjs'
 import { offlineRecovery } from './account-recovery.mjs'
+import { temporaryPasswords } from './temporary-password.mjs'
 import { webpUrl } from './profile-media.mjs'
 const hash=promisify(scrypt)
 const options={N:65536,r:8,p:2,maxmem:128*1024*1024}
@@ -37,6 +38,7 @@ export function memberLife(ctx,{now=Date.now,graceMs=graceDefault}={}) {
   const {db,get,rows,run,tx,check,text,role,active,ops,change,put,config,notify,demo,rankings,audit}=ctx
   const mail=mailService(ctx)
   const recovery=offlineRecovery(ctx)
+  const temporary=temporaryPasswords(ctx,now)
   db.exec(`CREATE TABLE IF NOT EXISTS ops.deletion_requests (
     owner TEXT PRIMARY KEY,
     deletion TEXT NOT NULL,
@@ -64,6 +66,7 @@ export function memberLife(ctx,{now=Date.now,graceMs=graceDefault}={}) {
     resetting.delete(owner)
     mail.invalidate(owner)
     recovery.cancel(owner)
+    temporary.cancel(owner)
   }
   async function sendReset(id,admin) {
     sweep()
@@ -268,6 +271,7 @@ export function memberLife(ctx,{now=Date.now,graceMs=graceDefault}={}) {
   }
   function stop() {
     closed=true
+    temporary.stop()
     if(timer){
       clearTimeout(timer)
       timer=null
@@ -294,6 +298,11 @@ export function memberLife(ctx,{now=Date.now,graceMs=graceDefault}={}) {
     check(input&&typeof input==='object'&&!Array.isArray(input),'请填写完整信息。')
     if(input.action==='cancelClose'||input.action==='cancelCloseCode')return restore(input,peer)
     sweep()
+    if(input.action==='temporary'){
+      check(Object.keys(input).every(k=>['action','grant','password'].includes(k)),'不支持该参数。')
+      return temporary.reset(input,peer,(id,password,confirm)=>
+        replace(account(id),password,confirm,'通过临时验证重设密码'))
+    }
     if(input.action==='recover'){
       const proof=recovery.verify(input,peer)
       return replace(account(proof.id),input.password,proof.confirm,'通过离线恢复码重设密码')
@@ -521,7 +530,7 @@ export function memberLife(ctx,{now=Date.now,graceMs=graceDefault}={}) {
     return {mail:mail.settings(),policy:policy()}
   }
   scheduleSweep()
-  return {info,consent,handle,reset,policy,configure,recovery,invalidate,sendReset,stop,confirmOwner:prove,allowed(owner){
+  return {info,consent,handle,reset,policy,configure,recovery,temporary,invalidate,sendReset,stop,confirmOwner:prove,allowed(owner){
     check(!policy().requireVerified||mail.emailOf(owner),'投稿前请先到账号设置验证邮箱。',403)
   }}
 }

@@ -118,8 +118,9 @@ function Gate({demo,user,expired,enter}:{demo:boolean;user:User|null;expired?:bo
       const result = user&&!demo ? await post('/api/logout',{},user.id) : await post('/api/login',demo ? {
         preview:'operator',
       } : {
-        name:fields.get('username'), password:fields.get('password'),
+        name:fields.get('username'), password:fields.get('password'), portal:'admin',
       })
+      if (!result || !Object.hasOwn(result,'user')) throw new Error('请从网站首页登录并完成账号验证。')
       enter(result.user)
     } catch (err) { setError((err as Error).message) }
     finally { setPending(false) }

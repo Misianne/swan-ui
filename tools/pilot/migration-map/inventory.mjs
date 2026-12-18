@@ -59,11 +59,12 @@ export const routes = [
   route('session', '/api/admin/roles', 'GET PATCH', admin('roles')),
 
   route('account', '/api/policy', 'GET', web('space/legal.tsx')),
-  route('account', '/api/reset', 'POST', web('space/security.tsx'), 'cancelClose cancelCloseCode recover request reset'),
+  route('account', '/api/reset', 'POST', [web('space/security.tsx'), web('space/temporary-login.ts')],
+    'cancelClose cancelCloseCode recover request reset temporary'),
   route('account', '/api/account', 'GET POST', [web('space/security.tsx'), web('space/recovery.tsx')],
     'bind bindCode close closeCode consent export password recoveryKey revokeKey'),
   route('account', '/api/admin/delivery', 'GET PATCH', admin('commercial', "'delivery'"), 'policy smtp test'),
-  route('account', '/api/admin/member', 'GET PATCH', admin('member-account'), 'authorize cancel send signOut'),
+  route('account', '/api/admin/member', 'GET PATCH', admin('member-account'), 'authorize cancel send signOut temporary'),
 
   route('desk', '/api/state', 'PATCH', web('account.tsx')),
   route('desk', '/api/desk', 'GET PATCH', [web('space/workspace.tsx'), web('ai-handoff/account-import.ts')],

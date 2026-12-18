@@ -3,7 +3,7 @@
 import { siteWrite } from './write-policy.ts'
 import { Cancel01Icon, ViewIcon, ViewOffSlashIcon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { GlassButton } from '@/components/liquid-glass'
 import { GlassDialog, GlassDialogContent, GlassDialogDescription, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog'
@@ -11,6 +11,8 @@ import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { localizedPath,type Locale } from './i18n'
 import { Recover } from './space/security'
 import { recoveryWords } from './space/recovery'
+import { TemporaryPassword, temporaryWords, type TemporaryExit } from './space/temporary-password'
+import { readTemporaryLogin, validSignInPassword, type TemporaryLogin } from './space/temporary-login'
 import { copyFor } from './space/lex'
 import { termsVersion } from './space/policy-version'
 import { normalizeInvitation, readSignInResponse, responseIssue, type SignInIssue as Issue } from './sign-in-state'
@@ -103,6 +105,8 @@ export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale;
   const t = copy[locale]
   const labels=copyFor(locale)
   const [recover,help]=useState(false)
+  const [temporary, setTemporary] = useState<TemporaryLogin>()
+  const [returned, setReturned] = useState<TemporaryExit>()
   const { registration, inviteOnly, demo } = usePublication()
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -119,11 +123,34 @@ export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale;
 
   useEffect(() => {
     setOpen(true)
-    return () => request.current?.abort()
   }, [])
+  useLayoutEffect(() => () => {
+    request.current?.abort()
+    temporary?.cancel()
+  }, [temporary])
+
+  const leaveTemporary = useCallback((reason:TemporaryExit) => {
+    temporary?.cancel()
+    setTemporary(undefined)
+    setReturned(reason)
+  }, [temporary])
+
+  useLayoutEffect(() => {
+    if (!returned) return
+    if (secret.current) secret.current.value = ''
+    username.current?.focus()
+  }, [returned])
+
+  function close() {
+    request.current?.abort()
+    temporary?.cancel()
+    setTemporary(undefined)
+    setOpen(false)
+  }
 
   function switchMode() {
     if (request.current) return
+    setReturned(undefined)
     setVisible(false)
     setIssue(null)
     setRegister(!register)
@@ -141,24 +168,24 @@ export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale;
   }
 
   async function submit(form?:HTMLFormElement) {
-    if (!open || request.current) return
+    if (!open || request.current || recover || temporary) return
     if (register && (!registration || !form?.reportValidity())) return
     const preview=!form
     if (preview && (!demo || register))return
     const name = preview?'':username.current!.value.normalize('NFKC').trim()
     const password = preview?'':secret.current!.value
     if (!preview&&!/^[\p{L}\p{N}_.@-]{2,32}$/u.test(name)) return report('badName')
-    const length = [...password].length
-    if (!preview&&(!password.trim() || length < 8 || length > 128)) return report('badPassword')
+    if (!preview&&!validSignInPassword(password,demo,register)) return report('badPassword')
 
     const controller = new AbortController()
     request.current = controller
     setVisible(false)
     setPending(true)
     setIssue(null)
+    setReturned(undefined)
     try {
       const response = await fetch(register ? '/api/register' : '/api/login', {
-        method: 'POST',
+        method: 'POST', cache:'no-store',
         ...siteWrite,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(preview?{preview:'creator'}:{ name, password, ...(register && { consent: termsVersion }),
@@ -166,8 +193,19 @@ export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale;
         signal: controller.signal,
       })
       const parsed = await readSignInResponse(response)
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || request.current !== controller) return
       if (!parsed.ok) return report(parsed.issue)
+      const challenge = readTemporaryLogin(parsed.data)
+      if (challenge) {
+        if (secret.current) secret.current.value = ''
+        if (register || preview || response.status !== 200 || challenge === 'invalid') {
+          if (typeof challenge === 'object') challenge.cancel()
+          return report('unavailable')
+        }
+        if (challenge === 'expired') setReturned('expired')
+        else setTemporary(challenge)
+        return
+      }
       const data = parsed.data as import('./account').Profile | undefined
       if (!data?.user?.id || !data.user.name) return report(responseIssue(response.status))
       if (onSuccess) onSuccess(data)
@@ -175,8 +213,10 @@ export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale;
     } catch {
       if (!controller.signal.aborted) report('unavailable')
     } finally {
-      request.current = null
-      if (!controller.signal.aborted) setPending(false)
+      if (request.current === controller) {
+        request.current = null
+        if (!controller.signal.aborted) setPending(false)
+      }
     }
   }
 
@@ -184,25 +224,26 @@ export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale;
     <GlassDialog
       open={open}
       modal="trap-focus"
-      onOpenChange={(next) => {
-        if (!next) request.current?.abort()
-        setOpen(next)
-      }}
+      onOpenChange={(next) => next ? setOpen(true) : close()}
       onOpenChangeComplete={(next) => { if (!next) onClose() }}
     >
       <GlassDialogContent className="swan-sign-in" tint={0.88} blur={17} initialFocus={() => username.current}>
         <div className="swan-sign-in-body"><div className="swan-sign-in-content">
           <div className="swan-sign-in-heading">
-            <GlassDialogTitle>{recover ? labels.reset : register ? t.createTitle : t.signInTitle}</GlassDialogTitle>
+            <GlassDialogTitle>{temporary ? temporaryWords[locale].title : recover ? labels.reset : register ? t.createTitle : t.signInTitle}</GlassDialogTitle>
             <GlassButton size="sm" material="tinted" tempo="quick" className="size-9! p-0! bg-surface text-foreground" aria-label={t.close}
-              onClick={()=>{request.current?.abort();setOpen(false)}}>
+              onClick={close}>
               <HugeiconsIcon icon={Cancel01Icon} aria-hidden />
             </GlassButton>
           </div>
           <GlassDialogDescription className="swan-sign-in-note">
-            {recover ? recoveryWords(locale).methods : register ? inviteOnly ? t.invited : t.createNote : notice ? bookmarkNotice[locale][notice] : t.signInNote}
+            {temporary ? temporaryWords[locale].note : recover ? recoveryWords(locale).methods : register ? inviteOnly ? t.invited : t.createNote : notice ? bookmarkNotice[locale][notice] : t.signInNote}
           </GlassDialogDescription>
-          {recover?<Recover locale={locale} back={()=>help(false)}/>:<>
+          {temporary?<TemporaryPassword locale={locale} login={temporary} finish={leaveTemporary}/>:
+          recover?<Recover locale={locale} back={()=>help(false)}/>:<>
+          {(returned==='expired'||returned==='changed')&&<p className="swan-sign-in-result" role={returned==='expired'?'alert':'status'}>
+            {returned==='expired'?temporaryWords[locale].expired:recoveryWords(locale).changed}
+          </p>}
           <form method="post" noValidate aria-busy={pending} onSubmit={e=>{e.preventDefault();void submit(e.currentTarget)}} onInput={() => setIssue(null)}>
             <div>
               <label htmlFor={id + '-name'}>{t.username}</label>
@@ -216,12 +257,12 @@ export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale;
             <div>
               <div className="swan-password"><label htmlFor={id + '-password'}>{t.password}</label>
                 {!register&&<button type="button" className="swan-auth-link" disabled={pending}
-                  onClick={()=>{help(true);setIssue(null)}}>{labels.forgot}</button>}</div>
+                  onClick={()=>{help(true);setIssue(null);setReturned(undefined)}}>{labels.forgot}</button>}</div>
               <GlassInput
                 key={register ? 'new' : 'current'}
                 {...signInField} ref={secret} id={id + '-password'} name="password"
                 required readOnly={pending} type={visible ? 'text' : 'password'}
-                autoComplete={register ? 'new-password' : 'current-password'} placeholder={'8–128 ' + t.characters}
+                autoComplete={register ? 'new-password' : 'current-password'} placeholder={demo&&!register?undefined:'8–128 ' + t.characters}
                 spellCheck={false} autoCapitalize="off" autoCorrect="off"
                 aria-invalid={badPassword} aria-describedby={badPassword ? id + '-error' : undefined}
                 end={

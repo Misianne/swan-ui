@@ -3,7 +3,7 @@
   "counts": {
     "api": 79,
     "other": 3,
-    "actions": 146
+    "actions": 148
   },
   "routes": [
     {
@@ -416,7 +416,8 @@
         "authorize",
         "cancel",
         "send",
-        "signOut"
+        "signOut",
+        "temporary"
       ],
       "module": "member-admin",
       "statuses": [
@@ -1203,13 +1204,15 @@
         "cancelCloseCode",
         "recover",
         "request",
-        "reset"
+        "reset",
+        "temporary"
       ],
       "module": "member-life",
       "statuses": [
         200,
         400,
         409,
+        410,
         429,
         503
       ]
