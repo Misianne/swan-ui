@@ -1,7 +1,10 @@
-"""Verify share metadata, canonical/hreflang consistency, and stale-meta prevention.
+"""Observation report for share metadata, canonical/hreflang consistency, and stale-meta behavior.
 
 Runs against the isolated local site fixture (backend/tools/fixture/run.mjs --site)
-with zero external network access. Optionally inspects a static build directory as well.
+with zero external network access, and optionally inspects a static build directory.
+Distinguishes script runtime errors (crashes, layout overflow, off-site requests)
+from observed site metadata deviations (status mismatches, origin mismatches/mixing,
+duplicate <head> tags, SPA stale metadata, and missing expected noindex).
 """
 from __future__ import annotations
 
@@ -297,6 +300,9 @@ def wait_hydrated(page) -> None:
             while (window.$_TSR && performance.now() < deadline) {
                 await new Promise(r => setTimeout(r, 40));
             }
+            while (document.querySelector('main[aria-busy="true"]') && performance.now() < deadline) {
+                await new Promise(r => setTimeout(r, 40));
+            }
             await new Promise(r => setTimeout(r, 450));
         }"""
     )
@@ -427,6 +433,313 @@ def launch_chromium(pw, origin: str):
         raise
 
 
+def build_page_comparison(srv: dict, d_resp, d_dom: dict, m_resp, m_dom: dict) -> dict:
+    s_head = srv["head"] or {}
+    raw = {
+        "status": srv["status"],
+        "title": s_head.get("title", ""),
+        "canonical": s_head.get("canonical", []),
+        "og:url": s_head.get("og:url", []),
+        "og:title": s_head.get("og:title", []),
+        "robots": s_head.get("robots", []),
+        "x_robots_tag": srv.get("x_robots_tag", ""),
+        "head_origins": s_head.get("head_origins", []),
+    }
+    desktop = {
+        "status": d_resp.status if d_resp else None,
+        "title": d_dom.get("documentTitle", ""),
+        "canonical": d_dom.get("canonical", []),
+        "og:url": d_dom.get("og:url", []),
+        "og:title": d_dom.get("og:title", []),
+        "robots": d_dom.get("robots", []),
+        "overflow": bool(d_dom.get("overflow")),
+        "head_origins": d_dom.get("head_origins", []),
+        "unlisted": bool(d_dom.get("unlisted")),
+        "not_found": bool(d_dom.get("notFound")),
+    }
+    mobile = {
+        "status": m_resp.status if m_resp else None,
+        "title": m_dom.get("documentTitle", ""),
+        "canonical": m_dom.get("canonical", []),
+        "og:url": m_dom.get("og:url", []),
+        "og:title": m_dom.get("og:title", []),
+        "robots": m_dom.get("robots", []),
+        "overflow": bool(m_dom.get("overflow")),
+        "head_origins": m_dom.get("head_origins", []),
+        "unlisted": bool(m_dom.get("unlisted")),
+        "not_found": bool(m_dom.get("notFound")),
+    }
+    changed_fields = []
+    for key in ("title", "canonical", "og:url", "og:title", "robots"):
+        if raw[key] != desktop[key] or raw[key] != mobile[key]:
+            changed_fields.append(key)
+    return {
+        "raw_html": raw,
+        "desktop_1440": desktop,
+        "mobile_390": mobile,
+        "changed_after_hydration": changed_fields,
+        "desktop_mobile_match": all(
+            desktop[k] == mobile[k] for k in ("title", "canonical", "og:url", "og:title", "robots")
+        ),
+    }
+
+
+def _has_noindex(robots_list: list[str], x_robots_tag: str = "") -> bool:
+    values = list(robots_list or [])
+    if x_robots_tag:
+        values.append(x_robots_tag)
+    return any("noindex" in (v or "").lower() for v in values)
+
+
+def _site_origins(origins: list[str]) -> list[str]:
+    return sorted({o for o in (origins or []) if o and o != "https://schema.org"})
+
+
+def collect_deviations(report: dict, expected_origin: str) -> list[dict]:
+    """Collect observed site behavior deviations separately from script runtime errors."""
+    deviations: list[dict] = []
+
+    def add(category: str, scope: str, target: str, summary: str, details: dict) -> None:
+        deviations.append(
+            {
+                "category": category,
+                "scope": scope,
+                "target": target,
+                "summary": summary,
+                "details": details,
+            }
+        )
+
+    # 1) Static build checks
+    static = report.get("static") or {}
+    for rel, info in (static.get("pages") or {}).items():
+        if info.get("missing"):
+            add(
+                "static_missing_file",
+                "static",
+                rel,
+                f"静态构建产物缺失 {rel}",
+                {"file": rel},
+            )
+            continue
+        head = info.get("head") or {}
+        bad_origins = info.get("unexpected_head_origins") or []
+        site_origs = _site_origins(head.get("head_origins", []))
+        if bad_origins or len(site_origs) > 1:
+            add(
+                "origin_mismatch",
+                "static",
+                rel,
+                f"静态页 <head> 域名与 expected_origin({expected_origin}) 不符或混用: {site_origs}",
+                {
+                    "expected_origin": expected_origin,
+                    "observed_origins": site_origs,
+                    "unexpected_origins": bad_origins,
+                    "mixed_origins": len(site_origs) > 1,
+                },
+            )
+        dups = {
+            k: head.get(k, [])
+            for k in ("titles", "canonical", "description", "robots", "og:title", "og:description", "og:url", "og:image")
+            if len(head.get(k, [])) > 1
+        }
+        if dups:
+            add(
+                "duplicate_head_tags",
+                "static",
+                rel,
+                f"静态页存在重复 <head> 标签: {', '.join(dups.keys())}",
+                {"duplicates": dups},
+            )
+
+    # 2) Runtime page checks
+    runtime = report.get("runtime") or {}
+    for page in runtime.get("pages") or []:
+        path = page["path"]
+        expected_status = page["expected_status"]
+        srv_status = page["server"]["status"]
+        d_status = page["desktop"]["status"]
+        m_status = page["mobile"]["status"]
+
+        if srv_status != expected_status or d_status != expected_status or m_status != expected_status:
+            add(
+                "http_status_mismatch",
+                "runtime_page",
+                path,
+                f"实际 HTTP 状态码与 expected_status({expected_status}) 不符: raw={srv_status}, desktop={d_status}, mobile={m_status}",
+                {
+                    "expected_status": expected_status,
+                    "raw_html_status": srv_status,
+                    "desktop_status": d_status,
+                    "mobile_status": m_status,
+                },
+            )
+
+        # Origin mismatch / mixed origins across raw HTML, desktop DOM, mobile DOM
+        origin_views = {}
+        mixed_views = []
+        for view_name, obj in (
+            ("raw_html", page["server"]["head"] or {}),
+            ("desktop_1440", page["desktop"]["dom"] or {}),
+            ("mobile_390", page["mobile"]["dom"] or {}),
+        ):
+            site_origs = _site_origins(obj.get("head_origins", []))
+            bad = [o for o in site_origs if o != expected_origin]
+            if bad or len(site_origs) > 1:
+                origin_views[view_name] = {
+                    "observed_origins": site_origs,
+                    "unexpected_origins": bad,
+                    "mixed_origins": len(site_origs) > 1,
+                }
+                if len(site_origs) > 1:
+                    mixed_views.append(view_name)
+        if origin_views:
+            all_obs = sorted({o for v in origin_views.values() for o in v["observed_origins"]})
+            mixed_note = f"（并在 {', '.join(mixed_views)} 同页混用多域名）" if mixed_views else ""
+            add(
+                "origin_mismatch",
+                "runtime_page",
+                path,
+                f"实测域名与 expected_origin({expected_origin}) 不符{mixed_note}: {all_obs}",
+                {"expected_origin": expected_origin, "views": origin_views},
+            )
+
+        # Duplicate <head> tags
+        dup_views = {}
+        for view_name, obj, title_key in (
+            ("raw_html", page["server"]["head"] or {}, "titles"),
+            ("desktop_1440", page["desktop"]["dom"] or {}, "titleTags"),
+            ("mobile_390", page["mobile"]["dom"] or {}, "titleTags"),
+        ):
+            dups = {}
+            for key in (title_key, "canonical", "description", "robots", "og:title", "og:description", "og:url", "og:image"):
+                vals = obj.get(key, [])
+                if len(vals) > 1:
+                    dups[key] = vals
+            if dups:
+                dup_views[view_name] = dups
+        if dup_views:
+            keys_summary = sorted({k for d in dup_views.values() for k in d.keys()})
+            add(
+                "duplicate_head_tags",
+                "runtime_page",
+                path,
+                f"页面存在重复 <head> 标签 ({', '.join(keys_summary)}) 于 {', '.join(dup_views.keys())}",
+                {"views": dup_views},
+            )
+
+        # Missing expected noindex on invalid/missing resources
+        if page.get("expect_noindex"):
+            s_head = page["server"]["head"] or {}
+            d_dom = page["desktop"]["dom"] or {}
+            m_dom = page["mobile"]["dom"] or {}
+            raw_meta_noindex = _has_noindex(s_head.get("robots", []))
+            raw_header_noindex = _has_noindex([], page["server"].get("x_robots_tag", ""))
+            d_noindex = _has_noindex(d_dom.get("robots", []))
+            m_noindex = _has_noindex(m_dom.get("robots", []))
+            missing_parts = []
+            if not raw_meta_noindex and not raw_header_noindex:
+                missing_parts.append("raw_html(meta与X-Robots-Tag均缺失)")
+            elif not raw_meta_noindex and raw_header_noindex:
+                missing_parts.append("raw_html(仅X-Robots-Tag有noindex，缺少meta robots)")
+            if not d_noindex:
+                missing_parts.append("desktop_1440 DOM")
+            if not m_noindex:
+                missing_parts.append("mobile_390 DOM")
+            if missing_parts:
+                add(
+                    "missing_expected_noindex",
+                    "runtime_page",
+                    path,
+                    f"失效资源缺少预期 noindex: {', '.join(missing_parts)}",
+                    {
+                        "raw_html_robots": s_head.get("robots", []),
+                        "x_robots_tag": page["server"].get("x_robots_tag", ""),
+                        "desktop_1440_robots": d_dom.get("robots", []),
+                        "mobile_390_robots": m_dom.get("robots", []),
+                    },
+                )
+
+    # 3) SPA transition checks (stale title / og:title / og:image / canonical / missing noindex)
+    for trans in runtime.get("spa_transitions") or []:
+        before = trans["before"]
+        after = trans["after"]
+        to_path = trans["to"]
+        issues: list[str] = []
+        details: dict = {"from": trans["from"], "to": to_path, "scenario": trans["scenario"]}
+
+        before_og_titles = [t for t in before.get("og:title", []) if t]
+        after_og_titles = [t for t in after.get("og:title", []) if t]
+        if before_og_titles and after_og_titles and after_og_titles == before_og_titles and after.get("documentTitle") != before.get("documentTitle"):
+            issues.append(f"残留旧 og:title={after_og_titles}")
+            details["stale_og_title"] = after_og_titles
+
+        before_images = [u for u in before.get("og:image", []) if u]
+        after_images = [u for u in after.get("og:image", []) if u]
+        if before_images and after_images and any(img in before_images for img in after_images):
+            issues.append(f"残留旧 og:image={after_images}")
+            details["stale_og_image"] = after_images
+
+        before_canon = [u for u in before.get("canonical", []) if u]
+        after_canon = [u for u in after.get("canonical", []) if u]
+        before_specific_canon = [u for u in before_canon if urlsplit(u).query or urlsplit(u).path == urlsplit(trans["from"]).path]
+        if before_specific_canon and after_canon:
+            carried = [u for u in after_canon if u in before_specific_canon and urlsplit(u).path + (("?" + urlsplit(u).query) if urlsplit(u).query else "") != to_path]
+            if carried:
+                issues.append(f"残留旧 canonical={carried}")
+                details["stale_canonical"] = carried
+
+        expects_missing_after = bool(trans.get("expect_noindex_after")) or bool(after.get("notFound"))
+        if expects_missing_after:
+            if not _has_noindex(after.get("robots", [])):
+                issues.append("SPA 切到失效页后 DOM 缺少 noindex")
+                details["missing_noindex_after"] = after.get("robots", [])
+            if after.get("notFound") and after_canon and "stale_canonical" not in details:
+                issues.append(f"notFound 页仍残留 canonical={after_canon}")
+                details["not_found_canonical"] = after_canon
+            if not after.get("notFound") and any(to_path in u for u in after_canon):
+                issues.append(f"失效资源 SPA 切换后 canonical 指向失效地址={after_canon}")
+                details["invalid_target_canonical"] = after_canon
+
+        if issues:
+            add(
+                "spa_stale_meta",
+                "spa_transition",
+                f"{trans['from']} -> {to_path}",
+                f"{trans['scenario']}: " + "；".join(issues),
+                details,
+            )
+
+    # 4) Unpublish `switch` SPA audit
+    unpub = runtime.get("unpublish_switch") or {}
+    spa_unpub = unpub.get("spa_from_glass_sign_in") or {}
+    spa_after = spa_unpub.get("after") or {}
+    if spa_after:
+        issues = []
+        if not _has_noindex(spa_after.get("robots", [])):
+            issues.append("下架组件经 SPA 进入后 DOM 缺少 noindex")
+        if spa_after.get("canonical"):
+            issues.append(f"下架组件经 SPA 进入后仍保留 canonical={spa_after.get('canonical')}")
+        if spa_after.get("unlisted") and "开关" in (spa_after.get("documentTitle") or ""):
+            issues.append(f"下架提示页仍使用原组件标题={spa_after.get('documentTitle')!r}")
+        if issues:
+            add(
+                "spa_stale_meta",
+                "unpublish_switch_spa",
+                "/components/glass-sign-in -> /components/switch (unpublished)",
+                "；".join(issues),
+                {
+                    "documentTitle": spa_after.get("documentTitle"),
+                    "canonical": spa_after.get("canonical", []),
+                    "robots": spa_after.get("robots", []),
+                    "unlisted": spa_after.get("unlisted"),
+                    "notFound": spa_after.get("notFound"),
+                },
+            )
+
+    return deviations
+
+
 def run_runtime_audit(origin: str) -> dict:
     # Discover live demo creator, album, work with cover, and active feature from fixture APIs.
     community_works = http_get(origin, "/api/community")["raw_json"] or []
@@ -455,34 +768,42 @@ def run_runtime_audit(origin: str) -> dict:
     missing_comp = "/components/nonexistent-demo-id"
 
     page_specs = [
-        {"group": "首页", "path": "/", "expected_status": 200},
-        {"group": "首页", "path": "/en", "expected_status": 200},
-        {"group": "组件", "path": "/components", "expected_status": 200},
-        {"group": "组件", "path": "/components?q=button&page=2&sort=popular", "expected_status": 200},
-        {"group": "组件", "path": "/components/switch", "expected_status": 200},
-        {"group": "组件", "path": "/components/switch?from=gallery", "expected_status": 200},
-        {"group": "组件", "path": "/components/glass-sign-in", "expected_status": 200},
-        {"group": "案例", "path": "/sites", "expected_status": 200},
-        {"group": "案例", "path": "/sites?tab=featured&group=studio", "expected_status": 200},
-        {"group": "灵感", "path": "/inspiration", "expected_status": 200},
-        {"group": "社区与作者", "path": "/community", "expected_status": 200},
+        {"group": "首页", "role": "home-zh", "path": "/", "expected_status": 200},
+        {"group": "首页", "role": "home-en", "path": "/en", "expected_status": 200},
+        {"group": "组件", "role": "components-list", "path": "/components", "expected_status": 200},
+        {"group": "组件", "role": "components-filtered", "path": "/components?q=button&page=2&sort=popular", "expected_status": 200},
+        {"group": "组件", "role": "component-detail", "path": "/components/switch", "expected_status": 200},
+        {"group": "组件", "role": "component-detail-query", "path": "/components/switch?from=gallery", "expected_status": 200},
+        {"group": "组件", "role": "component-detail", "path": "/components/glass-sign-in", "expected_status": 200},
+        {"group": "案例列表", "role": "sites-list", "path": "/sites", "expected_status": 200},
+        {"group": "案例列表", "role": "sites-filtered-list", "path": "/sites?tab=featured&group=studio", "expected_status": 200},
+        {"group": "案例详情", "role": "sites-detail-valid", "path": "/sites?project=site-tide", "expected_status": 200},
+        {
+            "group": "失效资源",
+            "role": "sites-detail-missing",
+            "path": "/sites?project=site-not-found",
+            "expected_status": 404,
+            "expect_noindex": True,
+        },
+        {"group": "灵感", "role": "inspiration-list", "path": "/inspiration", "expected_status": 200},
+        {"group": "社区与作者", "role": "community-list", "path": "/community", "expected_status": 200},
     ]
     if creator_handle:
-        page_specs.append({"group": "社区与作者", "path": f"/community?author={creator_handle}", "expected_status": 200})
+        page_specs.append({"group": "社区与作者", "role": "creator-profile", "path": f"/community?author={creator_handle}", "expected_status": 200})
     if creator_handle and album_id:
         page_specs.append(
-            {"group": "社区与作者", "path": f"/community?author={creator_handle}&album={album_id}", "expected_status": 200}
+            {"group": "社区与作者", "role": "creator-album", "path": f"/community?author={creator_handle}&album={album_id}", "expected_status": 200}
         )
     if cover_work:
-        page_specs.append({"group": "社区与作者", "path": f"/community?item={cover_work['id']}", "expected_status": 200})
+        page_specs.append({"group": "社区与作者", "role": "community-work", "path": f"/community?item={cover_work['id']}", "expected_status": 200})
     if feature_id:
-        page_specs.append({"group": "社区与作者", "path": f"/community?tab=picks&feature={feature_id}", "expected_status": 200})
+        page_specs.append({"group": "社区与作者", "role": "community-feature", "path": f"/community?tab=picks&feature={feature_id}", "expected_status": 200})
     page_specs.extend(
         [
-            {"group": "失效资源", "path": missing_comp, "expected_status": 404},
-            {"group": "失效资源", "path": f"/community?item={missing_work}", "expected_status": 404},
-            {"group": "失效资源", "path": f"/community?author={missing_author}", "expected_status": 200},
-            {"group": "失效资源", "path": "/components/badge", "expected_status": 404},
+            {"group": "失效资源", "role": "component-missing", "path": missing_comp, "expected_status": 404, "expect_noindex": True},
+            {"group": "失效资源", "role": "community-work-missing", "path": f"/community?item={missing_work}", "expected_status": 404, "expect_noindex": True},
+            {"group": "失效资源", "role": "creator-missing", "path": f"/community?author={missing_author}", "expected_status": 404, "expect_noindex": True},
+            {"group": "失效资源", "role": "component-unlisted-badge", "path": "/components/badge", "expected_status": 404, "expect_noindex": True},
         ]
     )
 
@@ -491,7 +812,9 @@ def run_runtime_audit(origin: str) -> dict:
         (f"/community?item={missing_work}", 404),
         (f"/api/community?item={missing_work}", 404),
         (f"/api/community?related={missing_work}", 404),
+        (f"/community?author={missing_author}", 404),
         (f"/api/creator?id={missing_author}", 404),
+        ("/sites?project=site-not-found", 404),
         ("/components/badge", 404),
         ("/components/switch", 404),
     }
@@ -518,11 +841,22 @@ def run_runtime_audit(origin: str) -> dict:
             wait_hydrated(mpage)
             m_dom = extract_dom_head(mpage)
 
+            if d_dom.get("overflow"):
+                errors.append(
+                    f"desktop 1440px horizontal overflow on {path} (scrollWidth={d_dom.get('scrollWidth')} > innerWidth={d_dom.get('innerWidth')})"
+                )
+            if m_dom.get("overflow"):
+                errors.append(
+                    f"mobile 390px horizontal overflow on {path} (scrollWidth={m_dom.get('scrollWidth')} > innerWidth={m_dom.get('innerWidth')})"
+                )
+
             results.append(
                 {
                     "group": spec["group"],
+                    "role": spec.get("role", ""),
                     "path": path,
                     "expected_status": spec["expected_status"],
+                    "expect_noindex": bool(spec.get("expect_noindex")),
                     "server": {
                         "status": srv["status"],
                         "x_robots_tag": srv["x_robots_tag"],
@@ -530,6 +864,7 @@ def run_runtime_audit(origin: str) -> dict:
                     },
                     "desktop": {"status": d_resp.status if d_resp else None, "dom": d_dom},
                     "mobile": {"status": m_resp.status if m_resp else None, "dom": m_dom},
+                    "comparison": build_page_comparison(srv, d_resp, d_dom, m_resp, m_dom),
                 }
             )
 
@@ -547,6 +882,7 @@ def run_runtime_audit(origin: str) -> dict:
                     "scenario": "有效社区作品(含封面) -> SPA 切到不存在作品",
                     "from": f"/community?item={cover_work['id']}",
                     "to": f"/community?item={missing_work}",
+                    "expect_noindex_after": True,
                     "before": before,
                     "after": after_missing_work,
                 }
@@ -562,6 +898,7 @@ def run_runtime_audit(origin: str) -> dict:
                     "scenario": "有效社区作品(含封面) -> SPA 切到不存在组件路径",
                     "from": f"/community?item={cover_work['id']}",
                     "to": missing_comp,
+                    "expect_noindex_after": True,
                     "before": before2,
                     "after": after_missing_comp,
                 }
@@ -598,6 +935,7 @@ def run_runtime_audit(origin: str) -> dict:
                     "scenario": "有效作者页 -> SPA 切到不存在作者",
                     "from": f"/community?author={creator_handle}",
                     "to": f"/community?author={missing_author}",
+                    "expect_noindex_after": True,
                     "before": before,
                     "after": after,
                 }
@@ -612,6 +950,7 @@ def run_runtime_audit(origin: str) -> dict:
                     "scenario": "有效作者页 -> SPA 切到不存在组件路径",
                     "from": f"/community?author={creator_handle}",
                     "to": missing_comp,
+                    "expect_noindex_after": True,
                     "before": before_a404,
                     "after": after_a404,
                 }
@@ -631,6 +970,7 @@ def run_runtime_audit(origin: str) -> dict:
                     "scenario": "有效专题页(含封面海报) -> SPA 切到不存在组件路径",
                     "from": f"/community?tab=picks&feature={feature_id}",
                     "to": missing_comp,
+                    "expect_noindex_after": True,
                     "before": before_f,
                     "after": after_f,
                 }
@@ -649,6 +989,7 @@ def run_runtime_audit(origin: str) -> dict:
                 "scenario": "有效组件详情 -> SPA 切到不存在组件路径",
                 "from": "/components/switch",
                 "to": missing_comp,
+                "expect_noindex_after": True,
                 "before": before,
                 "after": after,
             }
@@ -723,20 +1064,119 @@ def run_runtime_audit(origin: str) -> dict:
     }
 
 
+def _fmt_list(values: list[str]) -> str:
+    return ", ".join(values) if values else "(empty)"
+
+
+def print_observation_summary(report: dict) -> None:
+    rt = report["runtime"]
+    summary = report["summary"]
+    deviations = report["deviations"]
+    print("=== Share Metadata Observation Report (观察报告) ===")
+    print(f"Runtime origin: {rt['origin']}")
+    print(f"Expected origin: {report['expected_origin']}")
+    print(f"Pages audited: {summary['pages_audited']}, SPA transitions: {summary['spa_transitions']}")
+
+    sites_rows = report.get("sites_comparison") or []
+    if sites_rows:
+        print("\n--- /sites Raw HTML vs Browser DOM (1440px / 390px) ---")
+        for row in sites_rows:
+            cmp = row["comparison"]
+            raw = cmp["raw_html"]
+            d = cmp["desktop_1440"]
+            m = cmp["mobile_390"]
+            print(f"  {row['path']} [{row['group']} | expected_status={row['expected_status']}]")
+            print(
+                f"    raw_html    : status={raw['status']} title={raw['title']!r} "
+                f"canonical={_fmt_list(raw['canonical'])} og:url={_fmt_list(raw['og:url'])} "
+                f"og:title={_fmt_list(raw['og:title'])} robots={_fmt_list(raw['robots'])}"
+            )
+            print(
+                f"    desktop_1440: status={d['status']} title={d['title']!r} "
+                f"canonical={_fmt_list(d['canonical'])} og:url={_fmt_list(d['og:url'])} "
+                f"og:title={_fmt_list(d['og:title'])} robots={_fmt_list(d['robots'])} overflow={d['overflow']}"
+            )
+            print(
+                f"    mobile_390  : status={m['status']} title={m['title']!r} "
+                f"canonical={_fmt_list(m['canonical'])} og:url={_fmt_list(m['og:url'])} "
+                f"og:title={_fmt_list(m['og:title'])} robots={_fmt_list(m['robots'])} overflow={m['overflow']}"
+            )
+            if cmp["changed_after_hydration"]:
+                print(f"    diff(raw->dom): {', '.join(cmp['changed_after_hydration'])}")
+
+    print(f"\n--- Runtime Errors ({len(rt['runtime_errors'])}) ---")
+    if not rt["runtime_errors"]:
+        print("  (none)")
+    for err in rt["runtime_errors"]:
+        print("  ERROR:", err)
+
+    print(f"\n--- Observed Site Deviations ({len(deviations)}) ---")
+    if not deviations:
+        print("  (none)")
+    else:
+        for cat, items in report["deviations_by_category"].items():
+            print(f"  [{cat}] ({len(items)})")
+            for item in items:
+                print(f"    - {item['target']}: {item['summary']}")
+
+    note = "non-zero deviations listed above" if deviations else "no deviations observed"
+    print(
+        f"\nOBSERVATION COMPLETE: runtime_errors={summary['runtime_errors']}, "
+        f"observed_deviations={summary['observed_deviations']} ({note})"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--static-dir", type=Path, help="Optional built static directory to inspect")
     parser.add_argument("--expected-origin", default="https://swan.example.com")
     parser.add_argument("--json", action="store_true", help="Emit full JSON report to stdout")
     parser.add_argument("--out", type=Path, help="Optional path to write full JSON report")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit with non-zero status when observed site deviations exist (default observation mode exits 0 if runtime_errors==0)",
+    )
     args = parser.parse_args()
 
-    report: dict = {}
+    report: dict = {
+        "report_type": "observation_report",
+        "expected_origin": args.expected_origin,
+    }
     if args.static_dir:
         report["static"] = inspect_static_dir(args.static_dir.resolve(), args.expected_origin)
 
     with fixture() as origin:
         report["runtime"] = run_runtime_audit(origin)
+
+    deviations = collect_deviations(report, args.expected_origin)
+    by_category: dict[str, list[dict]] = {}
+    for item in deviations:
+        by_category.setdefault(item["category"], []).append(item)
+
+    rt = report["runtime"]
+    report["sites_comparison"] = [
+        {
+            "group": p["group"],
+            "role": p["role"],
+            "path": p["path"],
+            "expected_status": p["expected_status"],
+            "comparison": p["comparison"],
+        }
+        for p in rt["pages"]
+        if p["path"].startswith("/sites")
+    ]
+    report["deviations"] = deviations
+    report["deviations_by_category"] = by_category
+    report["summary"] = {
+        "report_type": "observation_report",
+        "pages_audited": len(rt["pages"]),
+        "spa_transitions": len(rt["spa_transitions"]),
+        "runtime_errors": len(rt["runtime_errors"]),
+        "observed_deviations": len(deviations),
+        "deviation_counts": {k: len(v) for k, v in by_category.items()},
+        "strict_mode": bool(args.strict),
+    }
 
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -745,15 +1185,12 @@ def main() -> None:
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
-        rt = report["runtime"]
-        print(f"Runtime origin: {rt['origin']}")
-        print(f"Pages audited: {len(rt['pages'])}, SPA transitions: {len(rt['spa_transitions'])}")
-        print(f"Runtime errors: {len(rt['runtime_errors'])}")
-        for err in rt["runtime_errors"]:
-            print("  ERROR:", err)
+        print_observation_summary(report)
 
-    if report["runtime"]["runtime_errors"]:
+    if rt["runtime_errors"]:
         sys.exit(1)
+    if args.strict and deviations:
+        sys.exit(2)
 
 
 if __name__ == "__main__":
