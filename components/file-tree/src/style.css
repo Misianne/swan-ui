@@ -189,6 +189,11 @@
   font-size: 16px;
 }
 
+.swan-file-tree .ft-search::placeholder {
+  color: var(--ft-muted);
+  opacity: 1;
+}
+
 .swan-file-tree .ft-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -211,11 +216,15 @@
 
 .swan-file-tree .ft-tree-pane {
   padding: 6px;
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 .swan-file-tree .ft-tree {
   display: grid;
   gap: 2px;
+  width: 100%;
+  min-width: max-content;
 }
 
 .swan-file-tree .ft-item {
@@ -223,7 +232,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-width: 0;
+  min-width: max-content;
   min-height: 44px;
   padding-block: 6px;
   padding-inline-end: 10px;
@@ -270,8 +279,8 @@
 }
 
 .swan-file-tree .ft-name {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 4.5rem;
+  min-width: 4.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -399,7 +408,7 @@
     --ft-demo-ink: #edf4fa;
     --ft-demo-btn-bg: #192836;
     --ft-demo-btn-hover: #24384c;
-    --ft-demo-accent: #1d8a72;
+    --ft-demo-accent: #136c59;
   }
   .swan-file-tree {
     --ft-paper: #141f2b;

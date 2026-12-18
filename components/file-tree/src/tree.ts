@@ -19,9 +19,18 @@ export type FlatNode = {
   hasChildren: boolean
 }
 
+export type TreeEntry = {
+  node: FileNode
+  path: readonly string[]
+}
+
+export function isExpandableFolder(node: FileNode): boolean {
+  return node.kind === 'folder' && Boolean(node.children?.length)
+}
+
 export function collectFolderIds(nodes: readonly FileNode[], out = new Set<string>()): Set<string> {
   for (const node of nodes) {
-    if (node.kind === 'folder') {
+    if (isExpandableFolder(node)) {
       out.add(node.id)
       if (node.children?.length) collectFolderIds(node.children, out)
     }
@@ -30,11 +39,20 @@ export function collectFolderIds(nodes: readonly FileNode[], out = new Set<strin
 }
 
 export function findNodeById(nodes: readonly FileNode[], id: string | null | undefined): FileNode | null {
+  return findEntryById(nodes, id)?.node ?? null
+}
+
+export function findEntryById(
+  nodes: readonly FileNode[],
+  id: string | null | undefined,
+  parentPath: readonly string[] = [],
+): TreeEntry | null {
   if (!id) return null
   for (const node of nodes) {
-    if (node.id === id) return node
+    const path = [...parentPath, node.name]
+    if (node.id === id) return { node, path }
     if (node.children?.length) {
-      const hit = findNodeById(node.children, id)
+      const hit = findEntryById(node.children, id, path)
       if (hit) return hit
     }
   }
@@ -90,7 +108,7 @@ export function flattenVisible(
 
   nodes.forEach((node, index) => {
     const path = [...parentPath, node.name]
-    const hasChildren = node.kind === 'folder' && Boolean(node.children?.length)
+    const hasChildren = isExpandableFolder(node)
     items.push({
       node,
       depth,
@@ -111,7 +129,7 @@ export function flattenVisible(
 export function siblingFolderIds(nodes: readonly FileNode[], targetId: string): string[] {
   for (const node of nodes) {
     if (node.id === targetId) {
-      return nodes.filter(item => item.kind === 'folder' && item.children?.length).map(item => item.id)
+      return nodes.filter(isExpandableFolder).map(item => item.id)
     }
     if (node.children?.length) {
       const hit = siblingFolderIds(node.children, targetId)

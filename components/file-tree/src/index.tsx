@@ -1,9 +1,9 @@
 import {
-  useId, useMemo, useRef, useState,
+  useEffect, useId, useMemo, useRef, useState,
   type KeyboardEvent,
 } from 'react'
 import {
-  collectFolderIds, filterTree, findNodeById, flattenVisible, siblingFolderIds,
+  collectFolderIds, filterTree, findEntryById, findNodeById, flattenVisible, siblingFolderIds,
   type FileNode, type FlatNode,
 } from './tree'
 import './style.css'
@@ -87,23 +87,45 @@ export function FileTree({
   const activeQuery = controlledQuery ? query : innerQuery
 
   const [focusedId, setFocusedId] = useState<string | null>(defaultSelectedId)
+  const [filterCollapsed, setFilterCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const itemRefs = useRef(new Map<string, HTMLButtonElement>())
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const expandAllBtnRef = useRef<HTMLButtonElement>(null)
+  const treePaneRef = useRef<HTMLDivElement>(null)
+  const pendingFocusFirstItem = useRef(false)
 
   const allFolders = useMemo(() => collectFolderIds(nodes), [nodes])
   const filtered = useMemo(() => filterTree(nodes, activeQuery), [nodes, activeQuery])
 
+  useEffect(() => {
+    setFilterCollapsed(new Set())
+  }, [activeQuery])
+
   const effectiveExpandedSet = useMemo(() => {
-    const set = new Set(currentExpanded)
+    const set = new Set<string>()
+    for (const id of currentExpanded) {
+      if (allFolders.has(id)) set.add(id)
+    }
     if (activeQuery.trim()) {
-      for (const id of filtered.autoExpandIds) set.add(id)
+      for (const id of filtered.autoExpandIds) {
+        if (allFolders.has(id) && !filterCollapsed.has(id)) set.add(id)
+      }
     }
     return set
-  }, [currentExpanded, activeQuery, filtered.autoExpandIds])
+  }, [currentExpanded, activeQuery, filtered.autoExpandIds, filterCollapsed, allFolders])
 
   const visibleItems = useMemo(
     () => flattenVisible(filtered.nodes, effectiveExpandedSet),
     [filtered.nodes, effectiveExpandedSet],
   )
+
+  useEffect(() => {
+    if (!pendingFocusFirstItem.current || !visibleItems.length) return
+    pendingFocusFirstItem.current = false
+    const firstId = visibleItems[0].node.id
+    setFocusedId(firstId)
+    itemRefs.current.get(firstId)?.focus()
+  }, [visibleItems])
 
   const tabStopId = useMemo(() => {
     if (focusedId && visibleItems.some(item => item.node.id === focusedId)) return focusedId
@@ -111,18 +133,42 @@ export function FileTree({
     return visibleItems[0]?.node.id ?? null
   }, [focusedId, activeSelectedId, visibleItems])
 
-  const selectedEntry = useMemo(() => {
-    const visibleHit = visibleItems.find(item => item.node.id === activeSelectedId)
-    if (visibleHit) return { node: visibleHit.node, path: visibleHit.path }
-    const rawHit = findNodeById(nodes, activeSelectedId)
-    return rawHit ? { node: rawHit, path: [rawHit.name] } : null
-  }, [visibleItems, nodes, activeSelectedId])
+  // Always resolve path and metadata from the original tree so filtering or collapsing never loses context.
+  const selectedEntry = useMemo(
+    () => findEntryById(nodes, activeSelectedId),
+    [nodes, activeSelectedId],
+  )
 
   function updateExpanded(nextSet: ReadonlySet<string>) {
     if (disabled) return
-    const list = [...nextSet]
+    const list = [...nextSet].filter(id => allFolders.has(id))
     if (!controlledExpanded) setInnerExpanded(list)
     onExpandedChange?.(list)
+  }
+
+  function expandIds(ids: Iterable<string>) {
+    if (disabled) return
+    const next = new Set(effectiveExpandedSet)
+    const collapsed = new Set(filterCollapsed)
+    for (const id of ids) {
+      if (!allFolders.has(id)) continue
+      next.add(id)
+      collapsed.delete(id)
+    }
+    if (activeQuery.trim()) setFilterCollapsed(collapsed)
+    updateExpanded(next)
+  }
+
+  function collapseIds(ids: Iterable<string>) {
+    if (disabled) return
+    const next = new Set(effectiveExpandedSet)
+    const collapsed = new Set(filterCollapsed)
+    for (const id of ids) {
+      next.delete(id)
+      if (activeQuery.trim()) collapsed.add(id)
+    }
+    if (activeQuery.trim()) setFilterCollapsed(collapsed)
+    updateExpanded(next)
   }
 
   function updateQuery(next: string) {
@@ -131,16 +177,22 @@ export function FileTree({
     onQueryChange?.(next)
   }
 
+  function clearSearchAndFocus() {
+    if (disabled) return
+    updateQuery('')
+    if (searchInputRef.current) searchInputRef.current.focus()
+    else pendingFocusFirstItem.current = true
+  }
+
   function chooseNode(item: FlatNode, toggleFolder = true) {
     if (disabled) return
     setFocusedId(item.node.id)
     if (!controlledSelected) setInnerSelected(item.node.id)
-    onSelect?.(item.node.id, item.node)
+    const originalNode = findNodeById(nodes, item.node.id) ?? item.node
+    onSelect?.(item.node.id, originalNode)
     if (toggleFolder && item.hasChildren) {
-      const next = new Set(effectiveExpandedSet)
-      if (next.has(item.node.id)) next.delete(item.node.id)
-      else next.add(item.node.id)
-      updateExpanded(next)
+      if (effectiveExpandedSet.has(item.node.id)) collapseIds([item.node.id])
+      else expandIds([item.node.id])
     }
   }
 
@@ -179,9 +231,7 @@ export function FileTree({
       event.preventDefault()
       if (!item.hasChildren) return
       if (!effectiveExpandedSet.has(item.node.id)) {
-        const next = new Set(effectiveExpandedSet)
-        next.add(item.node.id)
-        updateExpanded(next)
+        expandIds([item.node.id])
       } else {
         const firstChild = visibleItems[index + 1]
         if (firstChild && firstChild.parentId === item.node.id) focusItem(firstChild.node.id)
@@ -191,9 +241,7 @@ export function FileTree({
     if (event.key === 'ArrowLeft') {
       event.preventDefault()
       if (item.hasChildren && effectiveExpandedSet.has(item.node.id)) {
-        const next = new Set(effectiveExpandedSet)
-        next.delete(item.node.id)
-        updateExpanded(next)
+        collapseIds([item.node.id])
       } else if (item.parentId) {
         focusItem(item.parentId)
       }
@@ -202,11 +250,7 @@ export function FileTree({
     if (event.key === '*') {
       event.preventDefault()
       const siblings = siblingFolderIds(filtered.nodes, item.node.id)
-      if (siblings.length) {
-        const next = new Set(effectiveExpandedSet)
-        for (const id of siblings) next.add(id)
-        updateExpanded(next)
-      }
+      if (siblings.length) expandIds(siblings)
     }
   }
 
@@ -234,10 +278,11 @@ export function FileTree({
 
         <div className="ft-toolbar">
           <button
+            ref={expandAllBtnRef}
             type="button"
             className="ft-tool-btn"
             disabled={disabled || allFolders.size === 0}
-            onClick={() => updateExpanded(allFolders)}
+            onClick={() => expandIds(allFolders)}
           >
             全部展开
           </button>
@@ -245,7 +290,12 @@ export function FileTree({
             type="button"
             className="ft-tool-btn"
             disabled={disabled || effectiveExpandedSet.size === 0}
-            onClick={() => updateExpanded(new Set())}
+            onClick={() => {
+              collapseIds(effectiveExpandedSet)
+              if (expandAllBtnRef.current && !expandAllBtnRef.current.disabled) {
+                expandAllBtnRef.current.focus()
+              }
+            }}
           >
             全部折叠
           </button>
@@ -258,6 +308,7 @@ export function FileTree({
             筛选文件或目录
           </label>
           <input
+            ref={searchInputRef}
             id={searchId}
             type="search"
             className="ft-search"
@@ -272,7 +323,7 @@ export function FileTree({
               className="ft-clear-search"
               aria-label="清空筛选"
               disabled={disabled}
-              onClick={() => updateQuery('')}
+              onClick={clearSearchAndFocus}
             >
               清空
             </button>
@@ -281,7 +332,7 @@ export function FileTree({
       )}
 
       <div className={showPreview ? 'ft-body has-preview' : 'ft-body'}>
-        <div className="ft-tree-pane">
+        <div ref={treePaneRef} className="ft-tree-pane">
           {visibleItems.length === 0 ? (
             <div className="ft-empty" role="status">
               <p>{nodes.length === 0 ? '暂无目录内容' : '未找到匹配的文件或目录'}</p>
@@ -290,7 +341,7 @@ export function FileTree({
                   type="button"
                   className="ft-tool-btn"
                   disabled={disabled}
-                  onClick={() => updateQuery('')}
+                  onClick={clearSearchAndFocus}
                 >
                   重置筛选
                 </button>
@@ -319,14 +370,14 @@ export function FileTree({
                     type="button"
                     role="treeitem"
                     className={selected ? 'ft-item is-selected' : 'ft-item'}
-                    style={{ paddingInlineStart: `${10 + item.depth * 18}px` }}
+                    style={{ paddingInlineStart: `${10 + Math.min(item.depth, 6) * 12 + Math.max(0, item.depth - 6) * 6}px` }}
                     tabIndex={tabIndex}
                     disabled={disabled}
                     aria-level={item.depth + 1}
                     aria-setsize={item.setSize}
                     aria-posinset={item.posInSet}
                     aria-selected={selected}
-                    aria-expanded={node.kind === 'folder' ? expanded : undefined}
+                    aria-expanded={item.hasChildren ? expanded : undefined}
                     onFocus={() => setFocusedId(node.id)}
                     onClick={() => chooseNode(item, true)}
                     onKeyDown={event => onItemKeyDown(event, item, idx)}
@@ -369,7 +420,9 @@ export function FileTree({
                 ) : (
                   <div className="ft-preview-note">
                     {selectedEntry.node.kind === 'folder'
-                      ? `包含 ${selectedEntry.node.children?.length ?? 0} 个子项，按右方向键或点击可展开。`
+                      ? selectedEntry.node.children?.length
+                        ? `包含 ${selectedEntry.node.children.length} 个子项，按右方向键或点击可展开。`
+                        : '该目录当前为空，暂无子项。'
                       : '该文件暂无代码片段预览。'}
                   </div>
                 )}
@@ -445,6 +498,13 @@ const DEMO_NODES: readonly FileNode[] = [
         snippet: `{\n  "accent": "#0d6e5b",\n  "darkHover": "#203344"\n}`,
       },
     ],
+  },
+  {
+    id: 'assets',
+    name: 'assets',
+    kind: 'folder',
+    summary: '静态资源占位目录（空目录）',
+    children: [],
   },
   {
     id: 'pkg',
