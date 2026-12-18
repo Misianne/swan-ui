@@ -20,7 +20,13 @@ const VIDEO_ITEM = {
   html: false,
 }
 
-function createEnvironment({ reducedMotion = false, hidden = false, focused = true, asyncMediaEvents = false } = {}) {
+function createEnvironment({
+  reducedMotion = false,
+  hidden = false,
+  focused = true,
+  asyncMediaEvents = false,
+  hasIntersectionObserver = true,
+} = {}) {
   const mediaEvents = []
   const observers = []
   const videos = []
@@ -157,7 +163,7 @@ function createEnvironment({ reducedMotion = false, hidden = false, focused = tr
     const scope = {
       window: win,
       document: doc,
-      IntersectionObserver: SyntheticIntersectionObserver,
+      IntersectionObserver: hasIntersectionObserver ? SyntheticIntersectionObserver : undefined,
       GlassButton: 'button',
       useViewport() {},
       labels: () => ({ retry: 'Retry' }),
@@ -320,6 +326,9 @@ test('详情预览离屏暂停、回屏恢复且不重载 src，关闭后彻底�
   const detail = env.mountPreview({ tile: false })
   const video = detail.video
   assert.ok(video)
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, [])
+  detail.intersect(true)
   assert.equal(env.activePlayers(), 1)
   assert.deepEqual(video.calls, ['play'])
   assert.equal(detail.srcLoads, 1)
@@ -382,6 +391,7 @@ test('详情预览离屏暂停、回屏恢复且不重载 src，关闭后彻底�
 test('窗口失焦（document.hidden === false）暂停详情与卡片视频，重获焦点按条件恢复', () => {
   const env = createEnvironment({ hidden: false, focused: true })
   const detail = env.mountPreview({ tile: false })
+  detail.intersect(true)
   const card = env.mountPreview({ tile: true })
 
   // Offscreen tile mounts no video until intersecting
@@ -459,6 +469,7 @@ test('窗口失焦（document.hidden === false）暂停详情与卡片视频，�
 test('标签页 visibilitychange 与失焦/离屏组合条件严格门控，且已暂停时卸载不重复 pause', () => {
   const env = createEnvironment()
   const detail = env.mountPreview({ tile: false })
+  detail.intersect(true)
   const video = detail.video
   assert.equal(env.activePlayers(), 1)
 
@@ -506,6 +517,7 @@ test('标签页 visibilitychange 与失焦/离屏组合条件严格门控，且�
 test('用户手动暂停不被离屏回屏、切窗、切标签覆盖，且兼容异步媒体事件队列', () => {
   const env = createEnvironment({ asyncMediaEvents: true })
   const detail = env.mountPreview({ tile: false })
+  detail.intersect(true)
   const video = detail.video
   env.flushMediaEvents()
   assert.equal(env.activePlayers(), 1)
@@ -594,6 +606,7 @@ test('用户手动暂停不被离屏回屏、切窗、切标签覆盖，且兼�
 test('prefers-reduced-motion: reduce 与初始未聚焦窗口严禁强制自动播放', () => {
   const reduced = createEnvironment({ reducedMotion: true })
   const detail = reduced.mountPreview({ tile: false })
+  detail.intersect(true)
   const card = reduced.mountPreview({ tile: true })
   card.intersect(true)
   card.hoverEnter('mouse')
@@ -617,6 +630,7 @@ test('prefers-reduced-motion: reduce 与初始未聚焦窗口严禁强制自动�
   // Enabling reduced motion dynamically pauses an active player immediately
   const dynamic = createEnvironment({ reducedMotion: false })
   const live = dynamic.mountPreview({ tile: false })
+  live.intersect(true)
   assert.equal(dynamic.activePlayers(), 1)
   dynamic.setReducedMotion(true)
   assert.equal(dynamic.activePlayers(), 0)
@@ -626,6 +640,7 @@ test('prefers-reduced-motion: reduce 与初始未聚焦窗口严禁强制自动�
   // Unfocused window at initial mount does not auto-play until window gains focus
   const background = createEnvironment({ focused: false })
   const bgDetail = background.mountPreview({ tile: false })
+  bgDetail.intersect(true)
   assert.equal(background.activePlayers(), 0)
   assert.deepEqual(bgDetail.video.calls, [])
   background.setWindowFocus(true)
@@ -633,4 +648,117 @@ test('prefers-reduced-motion: reduce 与初始未聚焦窗口严禁强制自动�
   assert.deepEqual(bgDetail.video.calls, ['play'])
   bgDetail.unmount()
   assert.equal(background.activePlayers(), 0)
+})
+
+test('详情初次挂载已在屏外时等待首次观察器结论，绝不先 play 再 pause', () => {
+  const env = createEnvironment()
+  const detail = env.mountPreview({ tile: false })
+  const video = detail.video
+  assert.ok(video)
+  // Before IntersectionObserver delivers its first verdict, never call play()
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, [])
+
+  // First IntersectionObserver callback reports offscreen -> play() still never called
+  detail.intersect(false)
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, [])
+
+  // Window blur/focus while still offscreen must not trigger play() or pause()
+  env.setWindowFocus(false)
+  env.setWindowFocus(true)
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, [])
+
+  // Only once scrolled into viewport does playback start exactly once
+  detail.intersect(true)
+  assert.equal(env.activePlayers(), 1)
+  assert.deepEqual(video.calls, ['play'])
+  assert.equal(detail.srcLoads, 1)
+
+  detail.unmount()
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, ['play', 'pause'])
+  assert.deepEqual(env.listenerCounts({ video }), {
+    windowBlur: 0,
+    windowFocus: 0,
+    visibility: 0,
+    motion: 0,
+    observers: 0,
+    videoPause: 0,
+    videoPlay: 0,
+  })
+
+  // Fallback when IntersectionObserver is unavailable still auto-plays on mount
+  const fallback = createEnvironment({ hasIntersectionObserver: false })
+  const fallbackDetail = fallback.mountPreview({ tile: false })
+  assert.equal(fallback.activePlayers(), 1)
+  assert.deepEqual(fallbackDetail.video.calls, ['play'])
+  fallbackDetail.unmount()
+  assert.equal(fallback.activePlayers(), 0)
+})
+
+test('手动暂停后异步 pause 事件未送达即切走窗口，不误设自动暂停且返回后不自动播放', () => {
+  const env = createEnvironment({ asyncMediaEvents: true })
+  const detail = env.mountPreview({ tile: false })
+  const video = detail.video
+  assert.ok(video)
+  detail.intersect(true)
+  env.flushMediaEvents()
+  assert.equal(env.activePlayers(), 1)
+  assert.deepEqual(video.calls, ['play'])
+
+  // User clicks Pause: el.paused flips to true immediately, async 'pause' stays queued (NOT flushed)
+  video.userPause()
+  assert.equal(video.paused, true)
+  assert.equal(env.activePlayers(), 0)
+
+  // Immediately blur window before the queued 'pause' event is delivered
+  env.setWindowFocus(false)
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, ['play'])
+
+  // Deliver the delayed 'pause' event now, then focus window back -> must NOT auto-play
+  env.flushMediaEvents()
+  env.setWindowFocus(true)
+  env.flushMediaEvents()
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, ['play'])
+
+  // User manually resumes playback -> normal auto-pause on blur still resumes on focus
+  video.userPlay()
+  env.flushMediaEvents()
+  assert.equal(env.activePlayers(), 1)
+
+  env.setWindowFocus(false)
+  env.flushMediaEvents()
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, ['play', 'pause'])
+
+  env.setWindowFocus(true)
+  env.flushMediaEvents()
+  assert.equal(env.activePlayers(), 1)
+  assert.deepEqual(video.calls, ['play', 'pause', 'play'])
+
+  // Even tighter race: userPause -> blur -> focus all BEFORE queued 'pause' event arrives
+  video.userPause()
+  env.setWindowFocus(false)
+  env.setWindowFocus(true)
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, ['play', 'pause', 'play'])
+  env.flushMediaEvents()
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(video.calls, ['play', 'pause', 'play'])
+
+  detail.unmount()
+  assert.equal(env.activePlayers(), 0)
+  assert.deepEqual(env.listenerCounts({ video }), {
+    windowBlur: 0,
+    windowFocus: 0,
+    visibility: 0,
+    motion: 0,
+    observers: 0,
+    videoPause: 0,
+    videoPlay: 0,
+  })
 })

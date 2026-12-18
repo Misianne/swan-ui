@@ -95,35 +95,53 @@ function Preview({ item, locale, fit = true, tile = false }: Props) {
     const el = video.current
     if (!el || !hasVideo) return
     const motion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
-    let inView = true
+    const hasObserver = !tile && typeof IntersectionObserver !== 'undefined'
+    let inView = !hasObserver
     let windowFocused = typeof document.hasFocus === 'function' ? document.hasFocus() : true
-    let autoPaused = false
+    let playing = false
+    let pausedByAuto = false
     let userPaused = false
     function canPlay() {
       return !motion?.matches && !document.hidden && windowFocused && inView && wantPlayRef.current
     }
     function sync() {
       if (!el) return
+      if (!tile && playing && el.paused && !el.ended) {
+        playing = false
+        userPaused = true
+      }
       if (!canPlay()) {
-        autoPaused = true
-        if (!el.paused) el.pause()
+        if (!el.paused) {
+          userPaused = false
+          playing = false
+          pausedByAuto = true
+          el.pause()
+        }
         return
       }
       if (!tile && userPaused) return
-      autoPaused = false
       if (el.paused) {
+        pausedByAuto = false
+        playing = true
         const result = el.play()
-        if (result && typeof result.catch === 'function') void result.catch(() => {})
+        if (result && typeof result.catch === 'function') {
+          void result.catch(err => {
+            if (el.paused && (err as { name?: string } | null)?.name === 'NotAllowedError') playing = false
+          })
+        }
       }
     }
     function onPause() {
-      if (tile || !el || !el.paused || el.ended || autoPaused) return
+      if (tile || !el || !el.paused || pausedByAuto) return
+      playing = false
+      if (el.ended) return
       userPaused = true
     }
     function onPlay() {
       if (tile || !el || el.paused) return
+      pausedByAuto = false
       userPaused = false
-      autoPaused = false
+      playing = true
     }
     function onBlur() {
       if (!windowFocused) return
@@ -135,7 +153,7 @@ function Preview({ item, locale, fit = true, tile = false }: Props) {
       windowFocused = true
       sync()
     }
-    const observer = !tile && typeof IntersectionObserver !== 'undefined'
+    const observer = hasObserver
       ? new IntersectionObserver(entries => {
           const entry = entries.at(-1)
           if (!entry || inView === entry.isIntersecting) return
@@ -145,7 +163,6 @@ function Preview({ item, locale, fit = true, tile = false }: Props) {
       : null
     playback.current = { sync }
     sync()
-    observer?.observe(host.current ?? el)
     motion?.addEventListener('change', sync)
     document.addEventListener('visibilitychange', sync)
     window.addEventListener('blur', onBlur)
@@ -154,6 +171,7 @@ function Preview({ item, locale, fit = true, tile = false }: Props) {
       el.addEventListener('pause', onPause)
       el.addEventListener('play', onPlay)
     }
+    observer?.observe(host.current ?? el)
     return () => {
       playback.current = null
       observer?.disconnect()
