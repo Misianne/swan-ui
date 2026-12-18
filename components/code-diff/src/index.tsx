@@ -13,7 +13,7 @@ export { MAX_LCS_CELLS } from './diff'
 
 export type CodeDiffMode = 'split' | 'unified'
 
-/** Viewports narrower than this default to the unified view when no mode is given. */
+/** Viewports up to and including 640 CSS px default to unified when no mode is given. */
 const NARROW_QUERY = '(max-width: 640px)'
 
 function narrowViewport() {
@@ -319,12 +319,15 @@ export function CodeDiff({
   onModeChange,
   label = '代码差异对比',
 }: CodeDiffProps) {
-  // Without an explicit default, narrow viewports start unified; a controlled
-  // `mode` is never overridden and an explicit `defaultMode` always wins.
-  const [innerMode, setInnerMode] = useState<CodeDiffMode>(() => {
-    if (defaultMode === 'split' || defaultMode === 'unified') return defaultMode
-    return narrowViewport() ? 'unified' : 'split'
-  })
+  // The server and the first client render must agree. Only an untouched,
+  // uncontrolled instance can adopt the narrow default after mounting.
+  const [innerMode, setInnerMode] = useState<CodeDiffMode>(defaultMode === 'unified' ? 'unified' : 'split')
+  const pendingDefault = useRef(mode === undefined && defaultMode === undefined)
+  useEffect(() => {
+    if (!pendingDefault.current) return
+    pendingDefault.current = false
+    if (narrowViewport()) setInnerMode('unified')
+  }, [])
   const currentMode: CodeDiffMode = mode === 'split' || mode === 'unified'
     ? mode
     : innerMode
@@ -386,9 +389,9 @@ export function CodeDiff({
       : ''
 
   function changeMode(next: CodeDiffMode) {
-    if (next === currentMode) return
+    pendingDefault.current = false
     if (mode === undefined) setInnerMode(next)
-    onModeChange?.(next)
+    if (next !== currentMode) onModeChange?.(next)
   }
 
   function toggleGap(key: string) {
@@ -406,45 +409,34 @@ export function CodeDiff({
     let behavior: ScrollBehavior = 'auto'
     try {
       if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-        behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+        behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
       }
     } catch {
       behavior = 'auto'
     }
-    // The scroller is the positioning context, so nothing here moves the page
-    // sideways. Vertical reveal goes through scrollIntoView; horizontally the
-    // block is as wide as the table, so the line number cell is brought back
-    // explicitly after a sideways scroll to a long line.
+    // In split view an insertion has only placeholders on the left. Reveal
+    // the populated side horizontally, but keep the whole block in view vertically.
     const scroller = scrollRef.current
-    try {
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior })
-      if (scroller && scroller.scrollWidth > scroller.clientWidth) {
-        const first = el.querySelector('td')
-        if (first) {
-          const box = scroller.getBoundingClientRect()
-          const line = first.getBoundingClientRect()
-          const offset = line.left - box.left
-          if (offset < -1 || offset > box.width - Math.min(line.width, box.width)) {
-            scroller.scrollLeft = Math.max(0, scroller.scrollLeft + offset)
-          }
-        }
-      }
-    } catch {
-      el.scrollIntoView()
+    const line = el.querySelector<HTMLTableCellElement>('.swcd-num:not(.swcd-pad)')
+    if (scroller && line && scroller.scrollWidth > scroller.clientWidth) {
+      scroller.scrollLeft = line.offsetLeft
     }
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior })
   }
+
+  // On narrow screens, updating the position can wrap the toolbar. Measure
+  // only after that update has been committed.
+  useEffect(() => {
+    if (position !== null) scrollToBlock(position)
+  }, [position])
 
   function jump(direction: 1 | -1) {
     if (!blocks.length) return
     let next: number
     if (position === null) next = direction > 0 ? 0 : blocks.length - 1
     else next = (position + direction + blocks.length) % blocks.length
-    setPosition(next)
-    // Reveal now, and again once the current block has been painted. A hidden
-    // tab throttles animation frames, so a timer keeps the reveal reliable.
-    scrollToBlock(next)
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => scrollToBlock(next))
-    if (typeof window !== 'undefined') window.setTimeout(() => scrollToBlock(next), 60)
+    if (next === position) scrollToBlock(next)
+    else setPosition(next)
   }
 
   function copyAfter() {

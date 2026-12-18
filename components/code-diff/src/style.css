@@ -159,6 +159,7 @@
 
 .swan-code-diff .swcd-heading {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .swan-code-diff .swcd-title {
@@ -176,6 +177,7 @@
 .swan-code-diff .swcd-modes {
   display: inline-flex;
   flex: none;
+  max-width: 100%;
   gap: 4px;
   padding: 3px;
   border: 1px solid var(--swcd-line);
@@ -303,6 +305,7 @@
 
 .swan-code-diff .swcd-scroll {
   position: relative;
+  container-type: inline-size;
   min-width: 0;
   max-width: 100%;
   margin-top: 12px;
@@ -337,6 +340,12 @@
   padding-block: 9px;
   color: var(--swcd-ink);
   font-size: 0.8125rem;
+}
+
+.swan-code-diff .swcd-side-heads th,
+.swan-code-diff .swcd-unified th:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .swan-code-diff .swcd-split .swcd-side-heads th:first-child,
@@ -427,6 +436,7 @@
 
 .swan-code-diff .swcd-block {
   outline: none;
+  scroll-margin-block: 2px;
 }
 
 .swan-code-diff .swcd-block:focus-visible {
@@ -452,7 +462,12 @@
 
 .swan-code-diff .swcd-gap-btn {
   display: flex;
+  /* The table can be thousands of pixels wider than its scrollport. */
+  position: sticky;
+  inset-inline-start: 0;
   inline-size: 100%;
+  max-inline-size: 100cqi;
+  overflow-wrap: anywhere;
   align-items: center;
   justify-content: center;
   min-height: 36px;
@@ -562,6 +577,32 @@
 
   .swan-code-diff .swcd-btn {
     padding-inline: 12px;
+  }
+}
+
+@media (max-width: 240px) {
+  .swan-code-diff.swcd-demo,
+  .swan-code-diff :is(.swcd-demo-bar, .swcd-panel, .swcd-mode, .swcd-chip, .swcd-btn, .swcd-position) {
+    padding-inline: 6px;
+  }
+
+  .swan-code-diff .swcd-mode {
+    min-width: 44px;
+  }
+
+  .swan-code-diff :is(.swcd-chip, .swcd-btn, .swcd-position) {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .swan-code-diff .swcd-col-head th,
+  .swan-code-diff .swcd-table :is(.swcd-num, .swcd-sign, .swcd-code) {
+    padding-inline: 4px;
+  }
+
+  .swan-code-diff .swcd-col-head th {
+    white-space: normal;
   }
 }
 

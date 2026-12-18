@@ -26,7 +26,7 @@ export type DiffGap = {
   expanded: boolean
 }
 
-/** Largest LCS table (rows × columns of the changed middle) still computed. */
+/** Maximum line pairs compared while filling the LCS table, excluding its boundary row and column. */
 export const MAX_LCS_CELLS = 1_500_000
 
 export function splitLines(text: string): string[] {
@@ -66,17 +66,16 @@ function pushOps(
 }
 
 /**
- * Line-level diff using longest common subsequence. Common prefix and suffix
- * lines are trimmed first; middles whose table would exceed MAX_LCS_CELLS are
- * replaced wholesale instead of blocking the main thread.
+ * Trim matching lines at both ends, then find a longest common subsequence.
+ * Replace the middle wholesale when its n × m line pairs exceed MAX_LCS_CELLS.
  */
 export function computeDiffOps(before: string, after: string): DiffLine[] {
   return computeDiff(before, after).ops
 }
 
 /**
- * The same diff, with `approximate` set when the LCS table was skipped. Callers
- * can tell the user the result is a coarse replace-all of the changed middle.
+ * Set `approximate` only for the size-based fallback. Pure insertions and
+ * deletions are exact even though they need no LCS table.
  */
 export function computeDiff(before: string, after: string): { ops: DiffLine[]; approximate: boolean } {
   const a = splitLines(before)
