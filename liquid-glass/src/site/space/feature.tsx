@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from '@/components/liquid-glass'
 import { FrameSection } from '../chrome'
 import { localizedPath, type Locale } from '../i18n'
@@ -15,12 +15,46 @@ export function featureUrl(locale:Locale,id?:string) {
 }
 export function FeatureIntro({locale,feature,active}:{locale:Locale;feature:Feature;active:boolean}){
   const [state,setState]=useState('')
+  const copySeqRef=useRef(0)
+  const copyTimerRef=useRef<number|undefined>(undefined)
+  const featureScopeRef=useRef(`${locale}:${feature.id}`)
   const t=copyFor(locale),w=words(locale)
   const url=featureUrl(locale,feature.id)
+  function clearCopyTimer(){
+    if(copyTimerRef.current!==undefined){
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current=undefined
+    }
+  }
+  useEffect(()=>()=>{
+    copySeqRef.current+=1
+    clearCopyTimer()
+  },[])
+  useEffect(()=>{
+    const nextScope=`${locale}:${feature.id}`
+    if(featureScopeRef.current===nextScope)return
+    featureScopeRef.current=nextScope
+    copySeqRef.current+=1
+    clearCopyTimer()
+    setState('')
+  },[locale,feature.id])
   async function share(){
-    try{await navigator.clipboard.writeText(new URL(url,location.href).href);measure('share');setState(t.featureCopied)}
-    catch{setState(w.failed)}
-    window.setTimeout(()=>setState(''),1800)
+    const seq=++copySeqRef.current
+    clearCopyTimer()
+    let ok=false
+    try{
+      await navigator.clipboard.writeText(new URL(url,location.href).href)
+      ok=true
+    }catch{}
+    if(copySeqRef.current!==seq)return
+    clearCopyTimer()
+    if(ok){measure('share');setState(t.featureCopied)}
+    else setState(w.failed)
+    copyTimerRef.current=window.setTimeout(()=>{
+      if(copySeqRef.current!==seq)return
+      copyTimerRef.current=undefined
+      setState('')
+    },1800)
   }
   return <section className="ed-banner" data-tone={feature.tone}>
     <div>
