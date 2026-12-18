@@ -51,6 +51,9 @@ node backend/tools/fixture/run.mjs --serve
 | [作者与消息](../docs/backend/social-handoff.md) · `node tools/pilot/postgres/social-check.mjs` | 比较作者资料、关注与消息可见性 |
 | [创作与审核](../docs/backend/studio-handoff.md) · `node tools/pilot/postgres/studio-check.mjs` | 多文件工程、历史回退、二创、送审和撤回 |
 | [生成作业](../docs/backend/generation-handoff.md) · `node tools/pilot/postgres/generation-check.mjs` | 模拟任务的授权、取消、超时和重试，不连接真实生成服务 |
+| [预览隔离](../docs/backend/preview-gate.md) · `node tools/pilot/preview-gate/run.mjs` | 本地双源浏览器、队列与编译进程，受管预览域需另行验收 |
+| [运营写入](../docs/backend/ops-gate.md) · `node tools/pilot/ops-gate/postgres.mjs` | 角色权限、并发领取、撤权、审计与失败回滚 |
+| [运行与回退](../docs/backend/runtime-gate.md) · `node tools/pilot/runtime-gate/cleanup.mjs` | 临时数据清理与重启幂等，整站流量回退另见下方整站演练 |
 | [变更和找回](../docs/backend/member-handoff.md) · `node tools/pilot/postgres/member-check.mjs` | 模拟投递、改密、找回、注销冷静期与撤销 |
 | [恢复演练](../docs/backend/recovery-drill.md) · `node tools/pilot/postgres/recovery-drill.mjs` | 迁移批次、关联、任务停启与读请求写入的回退 |
 | [普通会员会话](../docs/backend/session-handoff.md) · `node tools/pilot/postgres/session-check.mjs` | 在临时库验证新用户注册、迁入账号登录、并发邀请码、撤销和失败回滚。保持现站写入方 |
