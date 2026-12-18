@@ -136,8 +136,10 @@ html[style*="overflow: hidden"] .swan-rail, body[style*="overflow: hidden"] .swa
 .swan-options[data-glass-popup] {
   --option-ink: var(--foreground);
   --option-accent: var(--kind-improved);
+  --swan-options-max-height: min(305px, max(0px, calc(var(--available-height, 80dvh) - 14px)));
   min-width: min(max(150px, var(--anchor-width, 0px)), calc(100dvw - 24px));
   max-width: min(max(350px, var(--anchor-width, 0px)), calc(100dvw - 24px));
+  max-height: min(319px, var(--available-height, 80dvh));
   padding: 6px;
   outline: none;
   font-family: var(--font-sans);
@@ -153,7 +155,7 @@ html[style*="overflow: hidden"] .swan-rail, body[style*="overflow: hidden"] .swa
 .swan-options[data-glass-popup] .swan-options-list[role=listbox] {
   position: relative;
   display: block;
-  max-height: min(305px, calc(var(--available-height, 80dvh) - 14px));
+  max-height: var(--swan-options-max-height, min(305px, calc(80dvh - 14px)));
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;

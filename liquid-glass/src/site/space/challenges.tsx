@@ -7,6 +7,7 @@ import { ApiIssue, api, notifyPublication, useData, type Desk, type Edition, typ
 import { Dialog, WorkPreview } from './preview'
 import { Icon } from './controls'
 import { CurationTabs } from './collections'
+import { reconcileDraftAfterSubmit } from './challenge-submit-state'
 import './challenges.css'
 
 const rows = {
@@ -634,6 +635,20 @@ export function ChallengeDetail({
   const [dialogError, setDialogError] = useState('')
   const [shareState, setShareState] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
+  const submitInFlight = useRef(false)
+  const submitEpoch = useRef(0)
+  const formState = useRef({
+    challengeId: challenge.id,
+    accountId: desk?.user.id || '',
+    work: selectedWork,
+    note,
+  })
+  formState.current = {
+    challengeId: challenge.id,
+    accountId: desk?.user.id || '',
+    work: selectedWork,
+    note,
+  }
   const hasPicks = entries.some(entry => entry.editorPick)
   const visibleRanked = useMemo(() => {
     const ranked = entries.map((entry, index) => ({ entry, rank: index + 1 }))
@@ -649,6 +664,9 @@ export function ChallengeDetail({
   }, [challenge.id, challenge.starts, challenge.ends])
 
   useEffect(() => {
+    submitEpoch.current += 1
+    submitInFlight.current = false
+    setBusy(null)
     setEntryView('all')
     setSelectedWork('')
     setNote('')
@@ -658,7 +676,11 @@ export function ChallengeDetail({
     setShareState('')
     setLocalStates(new Map())
     setPendingSubmissions(new Set())
-  }, [challenge.id])
+    return () => {
+      submitEpoch.current += 1
+      submitInFlight.current = false
+    }
+  }, [challenge.id, desk?.user.id])
 
   useEffect(() => {
     const availableIds = availableWorks.map(work => work.id)
@@ -720,22 +742,38 @@ export function ChallengeDetail({
 
   async function submitEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || !canSubmit || !desk || !selectedWork) return
+    if (submitInFlight.current || busy || !canSubmit || !desk || !selectedWork) return
     const currentNow = Date.now()
     if ((startsAt !== null && currentNow < startsAt) || (endsAt !== null && currentNow >= endsAt)) {
       setNow(currentNow)
       return
     }
-    const submittedWork = selectedWork
+    const epoch = submitEpoch.current
+    const snapshot = {
+      challengeId: challenge.id,
+      accountId: desk.user.id,
+      work: selectedWork,
+      note,
+      epoch,
+    }
+    const isCurrentEpoch = () =>
+      submitEpoch.current === epoch &&
+      formState.current.challengeId === snapshot.challengeId &&
+      formState.current.accountId === snapshot.accountId
+    const submittedWork = snapshot.work
+    const submittedPayloadNote = snapshot.note.trim().slice(0, 180)
+    submitInFlight.current = true
     setBusy('submit')
     setFeedback(null)
     try {
       await api('/api/network', {
         action: 'entrySubmit',
-        challenge: challenge.id,
+        challenge: snapshot.challengeId,
         work: submittedWork,
-        note: note.trim().slice(0, 180),
-      }, desk.user.id)
+        note: submittedPayloadNote,
+      }, snapshot.accountId)
+      const reconciled = reconcileDraftAfterSubmit(snapshot, { ...formState.current, epoch: submitEpoch.current })
+      if (!reconciled.sameContext) return
       const existing = rawOwnEntries.find(entry => entry.work === submittedWork)
       if (existing) {
         setLocalStates(current => new Map(current).set(existing.id, {
@@ -744,15 +782,20 @@ export function ChallengeDetail({
         }))
       }
       setPendingSubmissions(current => new Set(current).add(submittedWork))
-      setNote('')
-      setSelectedWork('')
+      setNote(current => (current === snapshot.note ? '' : current))
+      setSelectedWork(current => (current === snapshot.work ? '' : current))
       setFeedback({ text: t.submittedNotice })
       notifyPublication()
       await refreshAfterWrite()
     } catch (error) {
-      setFeedback({ error: true, text: errorCopy(error, locale, t.submitFailed) })
+      if (isCurrentEpoch()) {
+        setFeedback({ error: true, text: errorCopy(error, locale, t.submitFailed) })
+      }
     } finally {
-      setBusy(null)
+      if (isCurrentEpoch()) {
+        submitInFlight.current = false
+        setBusy(null)
+      }
     }
   }
 
