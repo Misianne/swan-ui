@@ -91,6 +91,9 @@
   --tw-ring-offset-shadow:0 0 #0000;
 }
 @media (forced-colors: active){
+  /* Match the system highlight to its canvas and keep the close icon legible. */
+  .swan-sign-in:has(.sp-recover) .swan-sign-in-content{background:Canvas}
+  .swan-sign-in:has(.sp-recover) .swan-sign-in-heading button[data-glass-host]>canvas{visibility:hidden}
   .swan-sign-in .sp-recover :is(button[data-glass-host],.sp-group>button):focus-visible,
   .swan-sign-in:has(.sp-recover) .swan-sign-in-heading button[data-glass-host]:focus-visible,
   .swan-sign-in .sp-recover .swan-recover-back:focus-visible{
