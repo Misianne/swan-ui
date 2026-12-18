@@ -17,6 +17,9 @@
 .uc-main-switch button{font-weight:550;scroll-margin-inline:16px}
 .uc-main-switch button[aria-current]{background:var(--foreground);color:var(--background)}
 .uc-main-switch button:not([aria-current]):hover{color:var(--brand)}
+@media(max-width:720px),(pointer:coarse){
+ .uc-main-switch button{min-height:36px}
+}
 .uc-tools{margin:24px 0 20px;flex-wrap:wrap}
 .uc-about{font-size:13px;color:var(--sw-quiet);line-height:1.65;margin-bottom:24px}
 .uc-community .uc-scopes{margin-bottom:26px}

@@ -45,6 +45,9 @@
 .wg-file pre:focus-visible {outline-offset:-3px}
 .wg-review small {margin-inline-end:auto}
 .wg-review button[data-glass-host],.wg-controls button[data-glass-host] {max-width:100%;height:auto;min-height:40px;white-space:normal}
+@media (pointer:fine) {
+  .wg-suggestion button.wg-secondary {min-height:32px}
+}
 @container wg (max-width:660px) {
   .wg-controls {grid-template-columns:minmax(0,1fr)}
   .wg-review small {flex-basis:100%}

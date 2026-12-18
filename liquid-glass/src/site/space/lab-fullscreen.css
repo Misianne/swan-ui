@@ -51,6 +51,11 @@ html:has(.we-workspace[data-fullscreen]){overflow:hidden}
 .wl-full-actions{justify-self:end}
 .wl-full-actions button{padding-inline:11px;min-height:34px}
 .wl-full-actions .sn-kbd{margin-inline-start:3px}
+@media(min-width:621px) and (pointer:fine){
+  .wl-actions .wl-expand{min-height:32px;padding-inline:10px}
+  .wl-fullbar{min-height:50px;padding-block:5px}
+  .wl-full-actions button{min-height:32px}
+}
 @media(max-width:1080px){
   .wl-full-actions .sn-kbd{display:none}
   .wl-fullbar{grid-template-columns:minmax(0,1fr) auto auto}
