@@ -26,7 +26,8 @@ export type DiffGap = {
   expanded: boolean
 }
 
-const MAX_LCS_CELLS = 1_500_000
+/** Largest LCS table (rows × columns of the changed middle) still computed. */
+export const MAX_LCS_CELLS = 1_500_000
 
 export function splitLines(text: string): string[] {
   if (typeof text !== 'string' || text === '') return []
@@ -66,13 +67,22 @@ function pushOps(
 
 /**
  * Line-level diff using longest common subsequence. Common prefix and suffix
- * lines are trimmed first; very large middles fall back to replace-all so the
- * caller never blocks on a huge DP table.
+ * lines are trimmed first; middles whose table would exceed MAX_LCS_CELLS are
+ * replaced wholesale instead of blocking the main thread.
  */
 export function computeDiffOps(before: string, after: string): DiffLine[] {
+  return computeDiff(before, after).ops
+}
+
+/**
+ * The same diff, with `approximate` set when the LCS table was skipped. Callers
+ * can tell the user the result is a coarse replace-all of the changed middle.
+ */
+export function computeDiff(before: string, after: string): { ops: DiffLine[]; approximate: boolean } {
   const a = splitLines(before)
   const b = splitLines(after)
   const ops: DiffLine[] = []
+  let approximate = false
 
   let prefix = 0
   while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++
@@ -127,6 +137,7 @@ export function computeDiffOps(before: string, after: string): DiffLine[] {
       j++
     }
   } else {
+    approximate = midA.length > 0 && midB.length > 0
     for (let i = 0; i < midA.length; i++) {
       ops.push({ type: 'delete', text: midA[i], oldLine: midStartA + i + 1 })
     }
@@ -145,7 +156,7 @@ export function computeDiffOps(before: string, after: string): DiffLine[] {
       newLine: suffixBStart + k + 1,
     })
   }
-  return ops
+  return { ops, approximate }
 }
 
 export function computeBlocks(ops: DiffLine[]): DiffBlock[] {

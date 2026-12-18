@@ -18,9 +18,9 @@ In Swan Studio, **import only the [src](src) folder** and choose [index.tsx](src
 ### Edge checks
 
 - Identical texts: status reads "No differences", Next/Previous are disabled, and all lines stay visible.
-- Empty text: both empty shows an empty-state message; only before or only after empty produces an all-deleted or all-added diff.
+- Empty text: both empty shows an empty-state message; an empty `before` produces an all-added diff, and an empty `after` produces an all-deleted diff.
 - Mixed line endings: `\r\n`, `\r` and `\n` all split lines and render consistently; a single trailing newline does not add an extra empty line.
-- Very long single lines: horizontal scrolling stays inside the code scroller, never the page; on narrow screens Split view scrolls inside the component.
+- Very long single lines: horizontal scrolling stays inside the code scroller (`.swcd-scroll`, its own positioning context), never the page; on narrow screens Split view scrolls inside the component, and after scrolling sideways `N` / `P` brings the line number and content of a short line back into view.
 - Two instances on one page keep independent mode, expanded gaps, jump position and copy feedback; `N` / `P` only affect the focused instance.
 
 ## Use in a page
@@ -45,19 +45,19 @@ export function Review() {
 }
 ```
 
-Named exports: `CodeDiff`, `CodeDiffProps`, `CodeDiffMode`, `DiffLine`, `DiffBlock`. The default export `Demo` runs without props and owns the local sample text, collapse toggle and layout.
+Named exports: `CodeDiff`, `CodeDiffProps`, `CodeDiffMode`, `DiffLine`, `DiffBlock`, `MAX_LCS_CELLS`. The default export `Demo` runs without props and owns the local sample text, collapse toggle and layout.
 
 | Prop | Type and contract |
 | --- | --- |
 | `before` / `after` | Original / updated text, empty string by default. Lines split on `\r\n`, `\r` and `\n`; one trailing newline adds no extra empty line. |
 | `beforeLabel` / `afterLabel` | Side headings (or unified column labels), default "修改前" / "修改后". |
-| `mode` / `defaultMode` | View mode: `'split'` or `'unified'`; `defaultMode` defaults to `'split'`. Providing `mode` makes it controlled — mode buttons only call `onModeChange` and the prop is authoritative. |
+| `mode` / `defaultMode` | View mode: `'split'` or `'unified'`. Without `defaultMode`, wide viewports start in `'split'` and viewports narrower than 640px start in `'unified'` (decided once on mount; an explicit `defaultMode` always wins). Providing `mode` makes it controlled — mode buttons only call `onModeChange`, the prop is authoritative, and the narrow default never overrides it. |
 | `onModeChange` | `(mode: CodeDiffMode) => void` when the user switches between split and unified views. |
 | `collapseUnchanged` | Whether long unchanged runs collapse, default `true`. When `false`, every line is shown and no gap buttons appear. |
 | `contextLines` | Unchanged lines kept around each change while collapsed, default 3, clamped to 0–20; non-finite values use 3. |
 | `label` | Optional heading and region name, default "代码差异对比". Use distinct labels for multiple instances. |
 
-The diff trims the common prefix and suffix first, then runs an LCS (longest common subsequence) over the middle to produce equal/delete/insert lines. Middles over 1,500,000 cells fall back to "delete all then insert all" so the main thread never stalls. Collapse rules: a leading unchanged run keeps the `contextLines` lines before the first change, a trailing run keeps the `contextLines` lines after the last change, and an internal run keeps `contextLines` on each side of the surrounding changes; the rest collapses into one expandable button. Collapsed lines still count towards copy and block calculations.
+The diff trims the common prefix and suffix first, then runs an LCS (longest common subsequence) over the middle to produce equal/delete/insert lines. The LCS table is limited to 1,500,000 cells (`MAX_LCS_CELLS`) so the main thread never stalls; beyond that the middle is shown as "delete all then insert all" and the status area notes the result is approximate. Collapse rules: a leading unchanged run keeps the `contextLines` lines before the first change, a trailing run keeps the `contextLines` lines after the last change, and an internal run keeps `contextLines` on each side of the surrounding changes; the rest collapses into one expandable button. Collapsed lines still count towards copy and block calculations.
 
 Changing `before` / `after` resets expanded gaps, the active block and copy feedback. Changing `collapseUnchanged` or `contextLines` clears expanded gaps as well.
 

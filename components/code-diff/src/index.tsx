@@ -3,14 +3,26 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import {
-  computeBlocks, computeDiffOps, computeGaps,
+  computeBlocks, computeDiff, computeGaps,
   type DiffBlock, type DiffGap, type DiffLine,
 } from './diff'
 import './style.css'
 
 export type { DiffBlock, DiffLine } from './diff'
+export { MAX_LCS_CELLS } from './diff'
 
 export type CodeDiffMode = 'split' | 'unified'
+
+/** Viewports narrower than this default to the unified view when no mode is given. */
+const NARROW_QUERY = '(max-width: 640px)'
+
+function narrowViewport() {
+  try {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(NARROW_QUERY).matches
+  } catch {
+    return false
+  }
+}
 
 export interface CodeDiffProps {
   /** Original text shown on the left (or as deletions in unified view). */
@@ -21,7 +33,7 @@ export interface CodeDiffProps {
   afterLabel?: string
   /** Controlled view mode. */
   mode?: CodeDiffMode
-  /** Initial view mode when uncontrolled; defaults to 'split'. */
+  /** Initial view mode when uncontrolled; defaults to 'split', or 'unified' on narrow viewports. */
   defaultMode?: CodeDiffMode
   /** Collapse long unchanged runs to contextLines around each change. Defaults to true. */
   collapseUnchanged?: boolean
@@ -301,13 +313,18 @@ export function CodeDiff({
   beforeLabel = '修改前',
   afterLabel = '修改后',
   mode,
-  defaultMode = 'split',
+  defaultMode,
   collapseUnchanged = true,
   contextLines = 3,
   onModeChange,
   label = '代码差异对比',
 }: CodeDiffProps) {
-  const [innerMode, setInnerMode] = useState<CodeDiffMode>(defaultMode === 'unified' ? 'unified' : 'split')
+  // Without an explicit default, narrow viewports start unified; a controlled
+  // `mode` is never overridden and an explicit `defaultMode` always wins.
+  const [innerMode, setInnerMode] = useState<CodeDiffMode>(() => {
+    if (defaultMode === 'split' || defaultMode === 'unified') return defaultMode
+    return narrowViewport() ? 'unified' : 'split'
+  })
   const currentMode: CodeDiffMode = mode === 'split' || mode === 'unified'
     ? mode
     : innerMode
@@ -319,7 +336,7 @@ export function CodeDiff({
   const blockRefs = useRef<Array<HTMLTableSectionElement | null>>([])
   const hintId = useId()
 
-  const ops = useMemo(() => computeDiffOps(before, after), [before, after])
+  const { ops, approximate } = useMemo(() => computeDiff(before, after), [before, after])
   const blocks = useMemo(() => computeBlocks(ops), [ops])
   const gaps = useMemo(
     () => collapseUnchanged ? computeGaps(ops, blocks, contextLines, expanded) : new Map<number, DiffGap>(),
@@ -394,8 +411,24 @@ export function CodeDiff({
     } catch {
       behavior = 'auto'
     }
+    // The scroller is the positioning context, so nothing here moves the page
+    // sideways. Vertical reveal goes through scrollIntoView; horizontally the
+    // block is as wide as the table, so the line number cell is brought back
+    // explicitly after a sideways scroll to a long line.
+    const scroller = scrollRef.current
     try {
       el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior })
+      if (scroller && scroller.scrollWidth > scroller.clientWidth) {
+        const first = el.querySelector('td')
+        if (first) {
+          const box = scroller.getBoundingClientRect()
+          const line = first.getBoundingClientRect()
+          const offset = line.left - box.left
+          if (offset < -1 || offset > box.width - Math.min(line.width, box.width)) {
+            scroller.scrollLeft = Math.max(0, scroller.scrollLeft + offset)
+          }
+        }
+      }
     } catch {
       el.scrollIntoView()
     }
@@ -407,9 +440,11 @@ export function CodeDiff({
     if (position === null) next = direction > 0 ? 0 : blocks.length - 1
     else next = (position + direction + blocks.length) % blocks.length
     setPosition(next)
-    const run = () => scrollToBlock(next)
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run)
-    else run()
+    // Reveal now, and again once the current block has been painted. A hidden
+    // tab throttles animation frames, so a timer keeps the reveal reliable.
+    scrollToBlock(next)
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => scrollToBlock(next))
+    if (typeof window !== 'undefined') window.setTimeout(() => scrollToBlock(next), 60)
   }
 
   function copyAfter() {
@@ -601,6 +636,11 @@ export function CodeDiff({
               <span className="swcd-minus" aria-hidden="true">−{deleteTotal}</span>
             </span>
           </div>
+          {approximate && (
+            <p className="swcd-approx" role="status">
+              内容过长，已跳过精确比对：改动部分按整段删除与整段新增显示，结果为近似。
+            </p>
+          )}
           <div className="swcd-copy-wrap">
             <button
               type="button"
@@ -672,13 +712,15 @@ export default function Demo() {
           折叠未修改内容
         </button>
       </div>
-      <CodeDiff
-        before={DEMO_BEFORE}
-        after={DEMO_AFTER}
-        beforeLabel="修改前 · site.config.ts"
-        afterLabel="修改后 · site.config.ts"
-        collapseUnchanged={collapse}
-      />
+      <div className="swcd-demo-stage">
+        <CodeDiff
+          before={DEMO_BEFORE}
+          after={DEMO_AFTER}
+          beforeLabel="修改前 · site.config.ts"
+          afterLabel="修改后 · site.config.ts"
+          collapseUnchanged={collapse}
+        />
+      </div>
     </main>
   )
 }
