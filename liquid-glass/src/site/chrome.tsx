@@ -1,5 +1,5 @@
 import swan from '../swan.svg?inline'
-import { Link, useHydrated } from '@tanstack/react-router'
+import { Link, useHydrated, useLocation } from '@tanstack/react-router'
 import { Fragment, type CSSProperties, type ReactNode } from 'react'
 
 import { Badge } from '@/components/ui/badge'
@@ -14,6 +14,7 @@ import { UI, inspirationLabel, sitesLabel } from './ui'
 import { OperationsLink } from './account'
 import { usePublication } from './publication'
 import { SWAN_REPO, sourceHref } from './contribute'
+import { pickSitesLocaleSwitchState } from './collection/site-return-state'
 
 // Site chrome is deliberately plain: the glass belongs to the components, not the frame.
 // The frame is lines: rails at the column edges, full-bleed dividers, a rivet where they cross.
@@ -102,6 +103,10 @@ function LangSwitch({ locale }: { locale: Locale }) {
   // Keeps the changelog's filters and the #section once hydrated (the prerendered links carry
   // neither, so the first client render must not either).
   const hydrated = useHydrated()
+  const pathname = useLocation({ select: (l) => l.pathname })
+  const search = useLocation({ select: (l) => l.search })
+  const routeState = useLocation({ select: (l) => l.state })
+  const state = hydrated ? pickSitesLocaleSwitchState(pathname, search, routeState) : undefined
   return (
     <nav aria-label={t.label} className="flex flex-wrap items-center rounded-2xl border border-border p-0.5">
       {LOCALES.map((l) => (
@@ -111,6 +116,7 @@ function LangSwitch({ locale }: { locale: Locale }) {
           params={(prev: Record<string, unknown>) => ({ ...prev, locale: localeParam(l) })}
           search={hydrated ? true : undefined}
           hash={hydrated ? true : undefined}
+          state={state}
           hrefLang={l}
           lang={l}
           aria-current={l === locale ? 'true' : undefined}

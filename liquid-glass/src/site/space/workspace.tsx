@@ -358,6 +358,7 @@ export function Workspace() {
                 {desk.access.unread>0&&<span className="ws-bell-count" aria-hidden="true">{desk.access.unread>99?'99+':desk.access.unread}</span>}
               </a>
             </GlassButtonGroupItem>}
+            {desk&&!compact&&<GlassButtonGroupSeparator className="ws-compact-hide"/>}
             {!compact&&<PreferenceTriggers locale={locale} workspace />}
             {!compact&&<GlassButtonGroupItem className="ws-theme ws-glass-icon ws-compact-hide" aria-label={t.dark} aria-pressed={dark} data-swan-hint={t.dark}
               onPointerEnter={warmTheme} onFocus={warmTheme} onClick={e=>turnTheme(dark?'light':'dark',e.currentTarget)}>

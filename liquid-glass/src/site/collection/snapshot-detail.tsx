@@ -87,7 +87,7 @@ function Viewer({ item, locale }: { item: Snapshot; locale: Locale }) {
   const file = item.files[selected]
   const t = messages[locale]
   const words = UI[locale].code
-  if (!item.image && !file) return <p className="sw-note">{t.noFiles}</p>
+  if (!item.image && !file) return <p className="sw-note" role="alert">{t.noFiles}</p>
   return <><PreviewStage locale={locale} preview={preview} resize={!!file} tabs={<>
       {file ? (
         <GlassTabs size="sm" aria-label={words.example}
@@ -101,7 +101,7 @@ function Viewer({ item, locale }: { item: Snapshot; locale: Locale }) {
       ) : <bdi className="font-mono text-caption">{file.path}</bdi>)}
     </>}>
     {fit => preview ? (
-      <SnapshotPreview key={run} item={item} sample={setSample} locale={locale} fit={fit} openCode={() => setPreview(false)} />
+      <SnapshotPreview key={run} item={item} sample={setSample} locale={locale} fit={fit} openCode={file ? () => setPreview(false) : undefined} />
     ) : file && (
       <div className="sw-snapshot-code" dir="ltr">
         <FileContent key={selected} file={file} locale={locale} />

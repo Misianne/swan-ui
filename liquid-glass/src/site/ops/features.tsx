@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Toolbar, ToolbarButton } from '@ui-sdk/react/toolbar'
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassTabs } from '@/components/liquid-glass'
 import { Icon } from '../space/controls'
@@ -98,24 +98,113 @@ function parse(text:string){
   return Number.isFinite(n)&&format(n)===text?n:null
 }
 
+function canEditContent(props:{owner?:boolean;permissions?:readonly string[]}){
+  if(props.owner)return true
+  if(props.permissions)return props.permissions.includes('*')||props.permissions.includes('content.edit')
+  return true
+}
+
+function FeaturePreview({entry,roster,close}:{
+  entry:Edition
+  roster:Map<string,Shelf['picks'][number]>
+  close:()=>void
+}){
+  const {data,failed,retry}=useDiscovery()
+  const [device,choose]=useState('desktop')
+  const visible=roster.size?entry.items.filter(id=>roster.has(id)):entry.items
+  const preview=visible.slice(0,3).map(id=>data?.items.find(v=>v.id===id))
+  const canPreviewHome=visible.length>=3
+  return <Dialog title="专题只读预览" wide onClose={close}>
+    <div className="fe-view fe-readonly-view">
+      <div className="fe-devices">
+        <span>
+          <Pill tone={entry.state==='live'?'ok':entry.state==='next'?'open':'quiet'}>{labels[entry.state]}</Pill>
+          {format(entry.starts)} 至 {format(entry.ends)} · 北京时间 · 仅只读查看
+        </span>
+        {canPreviewHome&&<GlassTabs aria-label="预览宽度" value={device} size="sm" onValueChange={choose}
+          options={[{value:'desktop',label:'桌面'},{value:'phone',label:'手机'}]}/>}
+      </div>
+      {canPreviewHome?(failed?<button type="button" className="pm-link" onClick={retry}>读取作品失败，再试一次</button>:
+        !data?<p aria-busy>正在加载作品…</p>:preview.some(v=>!v)?<p role="alert">部分作品已移出精选，首页将回退到常规精选。</p>:
+        <div className="fe-layout" data-phone={device==='phone'||undefined}>
+          <div className="ed-label"><Icon name="star" size={16}/>本期专题</div>
+          <h3 dir="auto" className="font-display">{entry.title||'专题名称'}</h3>
+          {entry.summary&&<p dir="auto">{entry.summary}</p>}
+          <div className="sw-grid" inert>
+            {preview.map(item=>item&&<ResourceCard key={item.id} item={item} locale="zh" controls={false}/>)}
+          </div>
+        </div>):
+        <div className="ed-sample" data-tone={entry.tone}>
+          <small>本期专题 · 仅只读查看</small>
+          <h3 dir="auto">{entry.title||'专题名称'}</h3>
+          {entry.summary&&<p dir="auto">{entry.summary}</p>}
+        </div>}
+      <div className="fe-readonly-list">
+        <h4>包含作品 · {entry.items.length-entry.missing} / {entry.items.length}</h4>
+        {!entry.items.length?<None>该专题尚未添加作品</None>:entry.items.map((id,index)=>{
+          const pick=roster.get(id)
+          return <div className="fe-line" key={id}>
+            <b>{index+1}</b>
+            <span>{pick?<ViewLink href={pick.path}>{pick.title}</ViewLink>:'资源已不可用'}
+              <small>{pick?(pick.source==='glass'?'Liquid Glass UI':pick.author):'已移出精选或下架'}</small></span>
+          </div>
+        })}
+      </div>
+    </div>
+  </Dialog>
+}
+
 export function Features(props:Management){
+  const canEdit=canEditContent(props)
+  const editable=useRef(canEdit)
+  editable.current=canEdit
   const {data,wait,issue,submit,busy,clear}=useDesk<Shelf>(props,'features')
   const [edit,choose]=useState<Edition|null>()
   const [confirm,warn]=useState('')
-  const select=(v?:Edition|null)=>{clear();choose(v);warn('')}
+  const [previewId,inspect]=useState('')
+  const previewOpener=useRef<HTMLButtonElement|null>(null)
+  useEffect(()=>{
+    if(previewId)return
+    const button=previewOpener.current
+    previewOpener.current=null
+    if(!button?.isConnected||button.disabled||!button.getClientRects().length)return
+    const doc=button.ownerDocument
+    if(!doc.activeElement||doc.activeElement===doc.body||doc.activeElement===doc.documentElement)button.focus()
+  },[previewId])
+  const roster=useMemo(()=>new Map((data?.picks||[]).map(item=>[item.id,item])),[data?.picks])
+  const commit=(body:object,label:string,done?:()=>void)=>{
+    if(!editable.current)return Promise.resolve()
+    return submit(body,label,done)
+  }
+  const select=(v?:Edition|null)=>{
+    if(v!==undefined&&!editable.current)return
+    clear();choose(v);warn('');inspect('')
+  }
+  const askConfirm=(id:string)=>{
+    if(id&&!editable.current)return
+    warn(id)
+  }
+  useEffect(()=>{
+    if(canEdit)return
+    if(edit!==undefined){clear();choose(undefined)}
+    if(confirm)warn('')
+  },[canEdit,edit,confirm])
   if(!data)return wait
-  if(edit!==undefined)return <Composer shelf={data} initial={edit} cancel={()=>select()} busy={busy}
-    issue={issue} save={(body,action)=>void submit({...body,id:edit?.id,revision:edit?.revision,action},
+  if(canEdit&&edit!==undefined)return <Composer shelf={data} initial={edit} cancel={()=>select()} busy={busy}
+    editable={editable} issue={issue} save={(body,action)=>void commit({...body,id:edit?.id,revision:edit?.revision,action},
       action==='draft'?'专题草稿已保存':'展示时间已安排',()=>select())}/>
+  const inspecting=previewId?data.entries.find(entry=>entry.id===previewId):undefined
   return <>
     <div className="pm-head">
       <div><h2>首页专题 <small>{data.entries.length}</small></h2>
         <p>前三件作品展示在首页，完整专题可分享。未排期时展示常规精选。</p></div>
-      <GlassButton size="sm" className="uc-primary" material="tinted" onClick={()=>select(null)} icon={<Icon name="new" size={16}/>}>新建专题</GlassButton>
+      {canEdit?<GlassButton size="sm" className="uc-primary" material="tinted" onClick={()=>select(null)} icon={<Icon name="new" size={16}/>}>新建专题</GlassButton>:
+        <span className="pm-readonly" role="status"><Icon name="lock" size={14}/>只读权限，仅可查看与预览专题</span>}
     </div>
     {issue}
+    {inspecting&&<FeaturePreview entry={inspecting} roster={roster} close={()=>inspect('')}/>}
     {!data.entries.length?<div className="pm-panel">
-      <None>暂无专题，请从编辑精选中选出 3 至 9 件作品，安排第一期。</None>
+      <None>{canEdit?'暂无专题，请从编辑精选中选出 3 至 9 件作品，安排第一期。':'暂无专题。'}</None>
     </div>:data.entries.map(entry=><section className="pm-panel fe-entry" key={entry.id}>
       <div className="ed-sample" data-tone={entry.tone}>
         <Pill tone={entry.state==='live'?'ok':entry.state==='next'?'open':'quiet'}>{labels[entry.state]}</Pill>
@@ -132,23 +221,31 @@ export function Features(props:Management){
             <ViewLink href={'/community?tab=picks&feature='+entry.id}>查看专题</ViewLink>
             <FeatureShare entry={entry}/>
           </>}
-          <button disabled={busy} className="pm-link" onClick={()=>select(entry)}>编辑</button>
-          {confirm===entry.id?<GlassButtonGroup className="ops-toolbar bg-surface text-foreground" size="sm" tempo="quick" aria-label="确认专题操作" disabled={busy}>
-            <GlassButtonGroupItem onClick={()=>warn('')}>取消</GlassButtonGroupItem>
-            <GlassButtonGroupSeparator/>
-            <GlassButtonGroupItem className="fe-warn" onClick={()=>void submit({id:entry.id,revision:entry.revision,
-              action:entry.state==='draft'||entry.state==='ended'?'remove':'pause'},'已更新专题',()=>warn(''))}>
-              {entry.state==='draft'||entry.state==='ended'?'确认删除':'确认撤下'}</GlassButtonGroupItem>
-          </GlassButtonGroup>:
-            <button disabled={busy} onClick={()=>warn(entry.id)}>{entry.state==='draft'||entry.state==='ended'?'删除':'撤下'}</button>}
+          {canEdit?<>
+            <button type="button" disabled={busy} className="pm-link" onClick={()=>select(entry)}>编辑</button>
+            {confirm===entry.id?<GlassButtonGroup className="ops-toolbar bg-surface text-foreground" size="sm" tempo="quick" aria-label="确认专题操作" disabled={busy}>
+              <GlassButtonGroupItem onClick={()=>warn('')}>取消</GlassButtonGroupItem>
+              <GlassButtonGroupSeparator/>
+              <GlassButtonGroupItem className="fe-warn" onClick={()=>void commit({id:entry.id,revision:entry.revision,
+                action:entry.state==='draft'||entry.state==='ended'?'remove':'pause'},'已更新专题',()=>warn(''))}>
+                {entry.state==='draft'||entry.state==='ended'?'确认删除':'确认撤下'}</GlassButtonGroupItem>
+            </GlassButtonGroup>:
+              <button type="button" disabled={busy} onClick={()=>askConfirm(entry.id)}>{entry.state==='draft'||entry.state==='ended'?'删除':'撤下'}</button>}
+          </>:<>
+            <button type="button" className="pm-link" onClick={event=>{
+              previewOpener.current=event.currentTarget
+              inspect(entry.id)
+            }}>预览专题</button>
+            <span className="pm-readonly-tag">只读</span>
+          </>}
         </div>
       </div>
     </section>)}
-    <a className="pm-link" href="#manage/picks">调整编辑精选 <Icon name="forward" size={13}/></a>
+    <a className="pm-link" href="#manage/picks">{canEdit?'调整编辑精选':'查看编辑精选'} <Icon name="forward" size={13}/></a>
   </>
 }
-type ComposerProps={shelf:Shelf;initial:Edition|null;busy:boolean;issue:React.ReactNode;cancel:()=>void;save:(data:object,action:string)=>void}
-function Composer({shelf,initial,busy,issue,cancel,save}:ComposerProps){
+type ComposerProps={shelf:Shelf;initial:Edition|null;busy:boolean;editable:{current:boolean};issue:React.ReactNode;cancel:()=>void;save:(data:object,action:string)=>void}
+function Composer({shelf,initial,busy,editable,issue,cancel,save}:ComposerProps){
   const [title,write]=useState(initial?.title||'')
   const [summary,describe]=useState(initial?.summary||'')
   const [tone,paint]=useState<Tone>(initial?.tone||'sea')
@@ -161,6 +258,7 @@ function Composer({shelf,initial,busy,issue,cancel,save}:ComposerProps){
   const open=initial?.state==='next'||initial?.state==='live'
   const suggestions=initial||title||summary||items.length?[]:starters.filter(option=>option.items.every(id=>roster.has(id)))
   const submit=(action:'draft'|'schedule')=>{
+    if(!editable.current)return
     const starts=parse(from),ends=parse(to)
     if(!title.trim())return warn('请填写专题名称。')
     if(!starts||!ends||ends<=starts)return warn('请按 2026-12-31 18:00 的格式填写，北京时间结束需晚于开始。')

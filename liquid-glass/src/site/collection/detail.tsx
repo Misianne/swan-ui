@@ -9,7 +9,7 @@ import { column } from '../chrome'
 import { usePublication } from '../publication'
 import { CodeBlock, InstallCommand } from '../code'
 import { localeParam, type Locale } from '../i18n'
-import { sitesLabel, UI } from '../ui'
+import { UI } from '../ui'
 import { Related } from './related'
 import { EntryCards } from './cards'
 import { GlassCredit } from './glass-credit'
@@ -20,6 +20,7 @@ import { collectionCard, labels } from './labels'
 import { ShareHead } from '../share-head'
 import { ScenePreview } from './scene-preview'
 import { DevicePreview } from './device-preview'
+import { SitesReturn } from './site-return'
 import './collection.css'
 
 type Props = { entry: Entry; locale: Locale }
@@ -179,18 +180,20 @@ export function Detail({ entry, locale }: Props) {
   return <main className={column + ' sw-detail'} data-unlisted={hidden.has(entry.id) || undefined}>
     <ShareHead value={available ? card : collectionCard(section, locale)} locale={locale} unlisted={hidden.has(entry.id)} />
     <div className="sw-content">
-      <Link className="sw-link" to={backToSites ? '/{-$locale}/sites' : section === 'components' ? '/{-$locale}/components' : '/{-$locale}/inspiration'}
-        params={{ locale: localeParam(locale) }}
-        onClick={e => {
-          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
-          const previous = router.latestLocation.state
-          if ((backToSites || previous.fromGallery === section) && router.history.canGoBack()) {
-            e.preventDefault()
-            router.history.back()
-          }
-        }}>
-        <HugeiconsIcon icon={ArrowLeft02Icon} size={16} />{backToSites ? sitesLabel[locale] : t[section]}
-      </Link>
+      {backToSites ? <SitesReturn locale={locale} /> : (
+        <Link className="sw-link" to={section === 'components' ? '/{-$locale}/components' : '/{-$locale}/inspiration'}
+          params={{ locale: localeParam(locale) }}
+          onClick={e => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+            const previous = router.latestLocation.state
+            if (previous.fromGallery === section && router.history.canGoBack()) {
+              e.preventDefault()
+              router.history.back()
+            }
+          }}>
+          <HugeiconsIcon icon={ArrowLeft02Icon} size={16} />{t[section]}
+        </Link>
+      )}
       {hidden.has(entry.id) ? <p role="status" className="sw-none">{t.unlisted}</p> : <>
         <header>
           <div className="sw-heading">
