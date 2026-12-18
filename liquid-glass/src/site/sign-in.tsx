@@ -215,8 +215,8 @@ export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale;
             </div>
             <div>
               <div className="swan-password"><label htmlFor={id + '-password'}>{t.password}</label>
-                {!register&&<GlassButton size="sm" material="tinted" className="bg-surface" disabled={pending}
-                  type="button" onClick={()=>{help(true);setIssue(null)}}>{labels.forgot}</GlassButton>}</div>
+                {!register&&<button type="button" className="swan-auth-link" disabled={pending}
+                  onClick={()=>{help(true);setIssue(null)}}>{labels.forgot}</button>}</div>
               <GlassInput
                 key={register ? 'new' : 'current'}
                 {...signInField} ref={secret} id={id + '-password'} name="password"
@@ -260,8 +260,8 @@ export function SignIn({ locale, notice, onClose, onSuccess }: { locale: Locale;
           </form>
           {(registration || register) && <div className="swan-sign-in-mode">
             {register ? t.hasAccount : t.newHere}
-            <GlassButton size="sm" material="tinted" className="bg-surface" type="button" disabled={pending}
-              onClick={switchMode}>{register ? t.login : t.create}</GlassButton>
+            <button type="button" className="swan-auth-link" disabled={pending}
+              onClick={switchMode}>{register ? t.login : t.create}</button>
           </div>}
           </>}
         </div></div>
