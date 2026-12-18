@@ -5,7 +5,7 @@ import { GlassButton, GlassButtonGroupItem } from '@/components/liquid-glass'
 import { LOCALE_KEY, SWAN_ORIGIN, localizedPath, type Locale } from './i18n'
 const SignIn=lazy(()=>import('./sign-in').then(({SignIn})=>({default:SignIn})))
 import { usePublication } from './publication'
-import { createAccountSessionController, type AccountProfile } from './account-session'
+import { createAccountSessionController, type AccountProfile, type SessionNotice } from './account-session'
 
 const labels = {
   zh: ['登录', '工作台', '收藏', '已收藏', '保存失败，请重试'],
@@ -26,7 +26,7 @@ export const useAccount = () => useContext(Context)!
 export function SwanAccount({ locale, children }: { locale: Locale; children: ReactNode }) {
   const [profile, setProfileState] = useState<Profile | null>(null)
   const profileRef = useRef<Profile | null>(null)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<false | true | SessionNotice>(false)
   const version = useRef(0)
   // Shared by all renders. Ordinary profile updates keep in-flight writes valid.
   const authGeneration = useRef(0)
@@ -65,14 +65,14 @@ export function SwanAccount({ locale, children }: { locale: Locale; children: Re
     }
   }, [])
 
-  function openSignInDialog(continuation?: (signed: Profile) => void) {
+  function openSignInDialog(continuation?: (signed: Profile) => void, reason?: SessionNotice) {
     afterSignIn.current = continuation
     try { localStorage.setItem(LOCALE_KEY, locale) } catch {}
     if (location.protocol === 'file:') {
       location.assign(SWAN_ORIGIN + localizedPath('/', locale) + '?login=1')
       return
     }
-    setOpen(true)
+    setOpen(reason ?? true)
   }
 
   function enter(continuation?: (signed:Profile)=>void) {
@@ -96,7 +96,7 @@ export function SwanAccount({ locale, children }: { locale: Locale; children: Re
       if (!next) version.current++ // Discard /api/me requests started before expiry.
       updateProfile(next)
     },
-    openSignIn: continuation => openSignInDialog(continuation),
+    openSignIn: openSignInDialog,
     async patchState(accountId, action, slug) {
       const response = await fetch('/api/state', {
         ...siteWrite,
@@ -117,7 +117,7 @@ export function SwanAccount({ locale, children }: { locale: Locale; children: Re
 
   return <Context.Provider value={{ profile, enter, change }}>
     {children}
-    {open && <Suspense fallback={null}><SignIn locale={locale} onClose={() => {
+    {open && <Suspense fallback={null}><SignIn locale={locale} notice={open===true ? undefined : open} onClose={() => {
       authGeneration.current++
       afterSignIn.current=undefined
       setOpen(false)
