@@ -36,7 +36,17 @@ const expiredNotice:Record<Locale,string>={
   ko:'로그인 세션이 만료되어 변경 사항이 저장되지 않았습니다. 다시 로그인한 후 시도해 주세요.',
   tr:'Oturumunuz sona erdi. Değişiklikler kaydedilmedi. Tekrar giriş yapıp yeniden deneyin.',
 }
-const guest=(current:Desk|null|'expired'|undefined)=>current==='expired'?'expired':null
+const verificationFailed:Record<Locale,string>={
+  zh:'无法确认当前账号，更改未保存。请重试以核对登录状态。',
+  en:'We couldn’t verify your account. Your changes were not saved. Retry to check your sign-in status.',
+  ja:'アカウントを確認できなかったため、変更は保存されませんでした。再試行してログイン状態を確認してください。',
+  ko:'계정을 확인할 수 없어 변경 사항이 저장되지 않았습니다. 다시 시도해 로그인 상태를 확인해 주세요.',
+  tr:'Hesabınız doğrulanamadı. Değişiklikler kaydedilmedi. Oturum durumunu kontrol etmek için tekrar deneyin.',
+}
+type DeskState=Desk|null|'expired'|{checking:Desk}
+const guest=(current?:DeskState)=>current==='expired'||(current&&'checking' in current)?'expired':null
+const ownsDesk=(current:DeskState|undefined,id?:string):current is Desk=>
+  !!current&&current!=='expired'&&'user' in current&&current.user.id===id
 type Tab=typeof tabs[number]
 function getRoute(){
   const hash=location.hash.slice(1)
@@ -58,9 +68,12 @@ function getRoute(){
 
 export function Workspace() {
   const [locale,setLocale]=useState<Locale>('zh')
-  const [result,setDesk]=useState<Desk|null|'expired'>()
+  const [result,setDesk]=useState<DeskState>()
   const expired=result==='expired'
-  const desk=expired?null:result
+  const sessionDesk=expired?null:result
+  const checking=!!sessionDesk&&'checking' in sessionDesk
+  const desk=checking?undefined:sessionDesk
+  const libraryDesk=checking?sessionDesk.checking:desk
   const [pending,wait]=useState(false)
   const [error,say]=useState('')
   const [login,gate]=useState(false)
@@ -92,8 +105,9 @@ export function Workspace() {
     try {
       const response=await api<Desk|{user:null}>('/api/desk?optional=1',undefined,undefined,request.signal)
       if (n===version.current) {
-        if(response.user){setDesk(response);gate(false)}
-        else setDesk(guest)
+        if(response.user===null)setDesk(guest)
+        else if(typeof response.user?.id==='string'&&response.user.id){setDesk(response);gate(false)}
+        else throw new Error('Missing workspace identity')
         say('')
       }
     } catch(err) {
@@ -165,13 +179,14 @@ export function Workspace() {
     if(writing.current){writing.current.abort();writing.current=null;wait(false)}
     setPreferences(false)
     say('')
-    setDesk(current=>current&&current!=='expired'&&current.user.id===account?'expired':current)
+    setDesk(current=>ownsDesk(current,account)?'expired':current)
   })
   useLayoutEffect(()=>{if(account)return watchWorkspaceWrites(account,rejected)},[account])
   const patch=useCallback(async(body:Record<string,unknown>)=>{
     if (!account||writing.current) return false
     const request=new AbortController()
     writing.current=request
+    let conflict=false
     ++version.current
     reading.current?.abort()
     wait(true)
@@ -184,9 +199,23 @@ export function Workspace() {
     } catch (err) {
       if(request.signal.aborted)return false
       if (err instanceof ApiIssue && err.status===401) setDesk('expired')
+      conflict=err instanceof ApiIssue&&err.status===409
       throw err
-    } finally {if(writing.current===request){wait(false);writing.current=null}}
-  },[account])
+    } finally {
+      if(writing.current===request){
+        writing.current=null
+        wait(false)
+        // A duplicate folder name and an account change both return 409.
+        // Release the write lock first. Recheck the account, never the write.
+        if(conflict){
+          setPreferences(false)
+          say('')
+          setDesk(current=>ownsDesk(current,account)?{checking:current}:current)
+          void refresh()
+        }
+      }
+    }
+  },[account,refresh])
   useEffect(()=>{
     if(desk!==undefined)clearOtherDrafts(desk?.user.id??null)
   },[desk?.user.id,desk===undefined])
@@ -302,8 +331,8 @@ export function Workspace() {
         <TypographyPanel locale={locale}/>
       </SheetContent>
     </Sheet>
-    {error&&<div className="ws-notice" role="alert">{error} <GlassButton size="sm" onClick={()=>void refresh()}>{t.retry}</GlassButton></div>}
-    {boardToken?<main className="ws-main ws-board-public-page"><PublicProjectBoard token={boardToken} locale={locale} account={desk?.user.id}/></main>:desk===undefined? <main className="ws-wait" aria-busy="true">{!error&&t.loading}</main>:!desk?
+    {error&&<div className="ws-notice" role="alert">{checking?verificationFailed[locale]:error} <GlassButton size="sm" onClick={()=>{say('');void refresh()}}>{t.retry}</GlassButton></div>}
+    {boardToken?<main className="ws-main ws-board-public-page"><PublicProjectBoard token={boardToken} locale={locale} account={desk?.user.id}/></main>:libraryDesk===undefined? <main className="ws-wait" aria-busy="true">{!error&&t.loading}</main>:!libraryDesk?
       <main className="ws-gate"><section>
         <div className="ws-gate-icon"><img src="/swan.svg" width="46" height="46" alt=""/></div>
         <h1 className="font-display">{make?t.newWork:area==='feedback'?location.hash==='#suggest'?c.suggest:c.feedback:workspaceName[locale]}</h1>
@@ -312,8 +341,9 @@ export function Workspace() {
         <GlassButton autoFocus={expired} disabled={pending} material="tinted" className="uc-primary" onClick={()=>demo&&!expired?void session('demo'):gate(true)}>{demo&&!expired?t.demo:t.login}</GlassButton>
         {login&&<SignIn locale={locale} onClose={()=>gate(false)} onSuccess={()=>{gate(false);void refresh()}}/>}
       </section></main>:
-      <main className="ws-main" key={desk.user.id}>
-        {make?<Editor access={desk.access} key={editorVisit} id={edit} remix={remix} account={desk.user.id} locale={locale} finish={()=>{void refresh();change('works')}}/>:
+      <main className={checking?'ws-wait':'ws-main'} aria-busy={checking&&!error||undefined} key={libraryDesk.user.id}>
+        {checking&&!error&&t.loading}
+        {desk&&(make?<Editor access={desk.access} key={editorVisit} id={edit} remix={remix} account={desk.user.id} locale={locale} finish={()=>{void refresh();change('works')}}/>:
           <>
             <div className="ws-me">
               <Avatar name={desk.user.name} photo={desk.access.avatar} size={50}/>
@@ -324,9 +354,9 @@ export function Workspace() {
               <a href="#boards" aria-current={current==='boards'?'page':undefined}><Icon name="albums"/>{bw.nav}</a>
               <a href="#stats" aria-current={current==='stats'?'page':undefined}><Icon name="stats"/>{c.hub}</a>
             </nav>
-            {boards?<ProjectBoards locale={locale} account={desk.user.id}/>:area?<PersonalHome key={privacyCase?'privacy':workId||area} privacyCase={privacyCase} tab={area} desk={desk} locale={locale} refresh={refresh} workId={workId}/>:tab==='works'?<Studio desk={desk} locale={locale} refresh={refresh}/>:
-              <Library key={tab} recent={tab==='recent'} desk={desk} locale={locale} patch={patch} pending={pending}/>}
-          </>}
+            {boards?<ProjectBoards locale={locale} account={desk.user.id}/>:area?<PersonalHome key={privacyCase?'privacy':workId||area} privacyCase={privacyCase} tab={area} desk={desk} locale={locale} refresh={refresh} workId={workId}/>:tab==='works'?<Studio desk={desk} locale={locale} refresh={refresh}/>:null}
+          </>)}
+        {!make&&!boards&&!area&&tab!=='works'&&<Library key={tab} recent={tab==='recent'} desk={libraryDesk} suspended={checking} locale={locale} patch={patch} pending={pending}/>}
       </main>}
   </div>
 }
