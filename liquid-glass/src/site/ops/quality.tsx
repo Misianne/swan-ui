@@ -302,6 +302,20 @@ const QueueRow=memo(function QueueRow({ item, active, checked, canManage, disabl
 })
 
 const actionLabels:Record<ActionMode,string> = {assign:'指派',note:'备注',defer:'暂缓',resolve:'解决'}
+const batchModeReason:Record<Exclude<BatchMode,'note'>,string> = {
+  assign:'仅未解决且信号活跃的事项可指派',
+  defer:'仅待处理或已指派的活跃事项可暂缓',
+  resolve:'已解决的事项不支持重复解决',
+  reopen:'仅已解决事项可重新打开',
+}
+
+function batchItemAllowed(item: QualityItem, mode: BatchMode): boolean {
+  if (mode === 'assign') return item.active && item.status !== 'resolved'
+  if (mode === 'defer') return item.active && (item.status === 'open' || item.status === 'assigned')
+  if (mode === 'resolve') return item.status === 'open' || item.status === 'assigned' || item.status === 'deferred'
+  if (mode === 'reopen') return item.status === 'resolved'
+  return true
+}
 
 const narrowScreen = '(max-width: 1020px)'
 
@@ -340,24 +354,38 @@ function BatchActions({chosen,canNote,assignees,busy,request,cancel}:{
   const [message,setMessage] = useState('')
   const [until,setUntil] = useState('')
   const count = chosen.length
+  const eligible = useMemo(
+    () => chosen.filter(item => batchItemAllowed(item, batchMode)),
+    [chosen, batchMode],
+  )
+  const eligibleCount = eligible.length
+  const skippedCount = count - eligibleCount
   const missingNote = batchMode==='note' && canNote && !message.trim()
+  const scopeHint = skippedCount > 0 && batchMode !== 'note'
+    ? eligibleCount > 0
+      ? `已选 ${count} 项中有 ${skippedCount} 项不符合当前操作（${batchModeReason[batchMode]}），本次将仅应用到 ${eligibleCount} 项。`
+      : `所选 ${count} 项均不符合当前操作（${batchModeReason[batchMode]}），请改选条目或切换批量动作。`
+    : ''
   const submitBatch = async () => {
-    if (!count || count>MAX_BATCH) return
+    if (!eligibleCount || eligibleCount>MAX_BATCH) return
     if (batchMode==='note' && (!canNote || !message.trim())) return
-    const body: Record<string, unknown> = {action:'batch',op:batchMode,items:chosen.map(item=>({id:item.id,version:item.version}))}
+    const body: Record<string, unknown> = {action:'batch',op:batchMode,items:eligible.map(item=>({id:item.id,version:item.version}))}
     if (batchMode==='assign') body.assignee=actor||null
     if (batchMode==='note') body.message=message
     if (batchMode==='defer') body.until=until?new Date(until+'T23:59:59').getTime():null
-    if (batchMode==='resolve') body.resolution=message||'人工确认已处理'
-    await request(body,`已批量处理 ${count} 项质量事项`)
+    if (batchMode==='resolve') body.resolution=message.trim()||'人工确认已处理'
+    await request(body,`已批量处理 ${eligibleCount} 项质量事项`)
   }
-  const disabledBatch = busy || count===0 || count>MAX_BATCH ||
+  const disabledBatch = busy || eligibleCount===0 || eligibleCount>MAX_BATCH ||
     (batchMode==='note'&&!canNote) || missingNote
+  const scopeHintId = scopeHint ? 'oq-batch-scope-hint' : undefined
   const noteHintId = missingNote ? 'oq-batch-note-hint' : undefined
+  const describedBy = [scopeHintId, noteHintId].filter(Boolean).join(' ') || undefined
   return <section className="oq-batch" aria-label="批量处置">
     <div className="oq-batch-count">
-      <strong>已选择 {count} 项</strong>
+      <strong>已选择 {count} 项{skippedCount>0?`（可应用 ${eligibleCount} 项）`:''}</strong>
       <small>最多 {MAX_BATCH} 项，如有冲突将取消整批变更。</small>
+      {scopeHint&&<small id="oq-batch-scope-hint" className="oq-batch-hint">{scopeHint}</small>}
       {missingNote&&<small id="oq-batch-note-hint" className="oq-batch-hint">请先填写批量备注内容，再应用到已选事项。</small>}
     </div>
     <div className="oq-batch-fields">
@@ -371,7 +399,7 @@ function BatchActions({chosen,canNote,assignees,busy,request,cancel}:{
       {(batchMode==='note'||batchMode==='resolve')&&<GlassInput size="sm" maxLength={600} value={message} onValueChange={setMessage}
         aria-label={batchMode==='note'?'批量备注':'批量处理结论'} placeholder={batchMode==='note'?'批量备注内容':'处理结论'} clearLabel="清空"/>}
       <GlassButtonGroup size="sm" className="ops-toolbar" aria-label="批量处置操作" tempo="quick" disabled={busy}>
-        <GlassButtonGroupItem className="oq-batch-submit" disabled={disabledBatch} aria-describedby={noteHintId} onClick={()=>void submitBatch()}>{busy?'处理中…':`应用到 ${count} 项`}</GlassButtonGroupItem>
+        <GlassButtonGroupItem className="oq-batch-submit" disabled={disabledBatch} aria-describedby={describedBy} onClick={()=>void submitBatch()}>{busy?'处理中…':`应用到 ${eligibleCount} 项`}</GlassButtonGroupItem>
         <GlassButtonGroupSeparator/>
         <GlassButtonGroupItem className="oq-batch-clear" onClick={cancel}>取消选择</GlassButtonGroupItem>
       </GlassButtonGroup>

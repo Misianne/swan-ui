@@ -748,3 +748,216 @@ test('场景 6：空备注导致批量提交禁用时通过 aria-describedby 提
     message: '复核完毕',
   })
 })
+
+test('场景 7：交叉复测（详情第 1 行、选第 2/4 行批量解决 → 409 刷新后第 1 行移出、第 2 行已解决、第 4 行仍可处理 → 500 保留输入 → 仅提交第 4 行成功）', async () => {
+  const initialItems = Array.from({ length: 14 }, (_, i) => makeItem(i + 1, { version: 1 }))
+  let dataset = initialItems
+  let attempt = 0
+
+  const view = createHarness({
+    resolveQueue(params) {
+      const page = Number(params.get('page') || 1)
+      const size = Number(params.get('size') || 12)
+      const slice = dataset.slice((page - 1) * size, page * size)
+      return makePageData({ items: slice, total: dataset.length, page, size })
+    },
+    async onApi(body) {
+      attempt++
+      if (attempt === 1) {
+        assert.equal(body.op, 'resolve')
+        assert.deepEqual(body.items, [{ id: 'q-02', version: 1 }, { id: 'q-04', version: 1 }])
+        assert.equal(body.resolution, '已人工复核关闭')
+        // 模拟 409 刷新后的队列变化：第 1 行移出当前页，第 2 行仍在页内但已被他人解决，第 4 行仍可处理
+        dataset = initialItems
+          .filter(item => item.id !== 'q-01')
+          .map(item => item.id === 'q-02'
+            ? makeItem(2, { version: 2, status: 'resolved', statusLabel: '已解决', resolution: '他人已解决' })
+            : item)
+        throw new ApiIssue(409, '质量事项已更新，请刷新后再操作。')
+      }
+      // 模拟第 2 次提交遇到 500 暂时失败：必须保留选择与已填处理结论
+      if (attempt === 2) {
+        assert.deepEqual(body.items, [{ id: 'q-04', version: 1 }])
+        assert.equal(body.resolution, '已人工复核关闭')
+        throw new ApiIssue(500, '服务暂时不可用，请稍后重试。')
+      }
+      // 模拟服务端按真实状态校验：若携带已解决事项则再次返回 409
+      for (const entry of body.items) {
+        const found = dataset.find(item => item.id === entry.id)
+        if (!found || found.version !== entry.version || found.status === 'resolved') {
+          throw new ApiIssue(409, '该事项已经解决。')
+        }
+      }
+      return { ok: true }
+    },
+  })
+
+  // 详情默认停在第 1 行 q-01
+  const row1Before = view.find(node => node.className === 'oq-row-main' && node['aria-current'] === 'true')
+  assert.ok(row1Before && textOf(row1Before).includes('质量事项 01'))
+
+  // 勾选第 2 行 q-02 与第 4 行 q-04，切换为批量解决并填写结论
+  view.rowCheckbox('质量事项 02').onChange({ target: { checked: true } })
+  view.render()
+  view.rowCheckbox('质量事项 04').onChange({ target: { checked: true } })
+  view.render()
+  view.batchModeSelect().onValueChange('resolve')
+  view.render()
+  view.batchInput().onValueChange('已人工复核关闭')
+  view.render()
+  assert.equal(textOf(view.batchSubmitButton()), '应用到 2 项')
+
+  // 第 1 次提交触发 409 刷新
+  view.batchSubmitButton().onClick()
+  await view.flushAsync()
+
+  assert.equal(view.queueRetries, 1)
+  // 第 1 行已移出，详情自动落到当前首行 q-02
+  assert.equal(view.rowCheckbox('质量事项 01'), undefined)
+  const activeAfter409 = view.find(node => node.className === 'oq-row-main' && node['aria-current'] === 'true')
+  assert.ok(activeAfter409 && textOf(activeAfter409).includes('质量事项 02'))
+  // 保留用户可理解的已选 2 项（q-02、q-04 仍在页内且保持勾选，顶入的 q-13 不被误勾）
+  assert.equal(view.rowCheckbox('质量事项 02').checked, true)
+  assert.equal(view.rowCheckbox('质量事项 04').checked, true)
+  assert.equal(view.rowCheckbox('质量事项 13').checked, false)
+  // 明确告知冲突原因与有效范围，计数与提交按钮统一为 1 项，保留已填处理结论
+  assert.ok(textOf(view.batchSection()).includes('已选择 2 项（可应用 1 项）'))
+  const scopeHint = view.byId('oq-batch-scope-hint')
+  assert.ok(scopeHint)
+  assert.ok(textOf(scopeHint).includes('已选 2 项中有 1 项不符合当前操作'))
+  assert.ok(textOf(scopeHint).includes('已解决的事项不支持重复解决'))
+  assert.ok(textOf(scopeHint).includes('仅应用到 1 项'))
+  const submitAfter409 = view.batchSubmitButton()
+  assert.equal(submitAfter409.disabled, false)
+  assert.equal(submitAfter409['aria-describedby'], 'oq-batch-scope-hint')
+  assert.equal(textOf(submitAfter409), '应用到 1 项')
+  assert.equal(view.batchModeSelect().value, 'resolve')
+  assert.equal(view.batchInput().value, '已人工复核关闭')
+
+  // 第 2 次提交遇到 500：保留选择、冲突范围与已填处理结论
+  view.batchSubmitButton().onClick()
+  await view.flushAsync()
+  assert.equal(view.queueRetries, 1)
+  assert.ok(textOf(view.find(node => node.role === 'alert')).includes('服务暂时不可用'))
+  assert.equal(view.rowCheckbox('质量事项 02').checked, true)
+  assert.equal(view.rowCheckbox('质量事项 04').checked, true)
+  assert.equal(view.batchInput().value, '已人工复核关闭')
+  assert.equal(textOf(view.batchSubmitButton()), '应用到 1 项')
+  assert.equal(view.batchSubmitButton().disabled, false)
+
+  // 第 3 次直接重试：仅提交第 4 行 q-04，不再携带已解决的 q-02，一次成功且零重复 409
+  view.batchSubmitButton().onClick()
+  await view.flushAsync()
+  assert.equal(view.requests.length, 3)
+  assert.deepEqual(view.requests[2].body, {
+    action: 'batch',
+    op: 'resolve',
+    items: [{ id: 'q-04', version: 1 }],
+    resolution: '已人工复核关闭',
+  })
+  assert.equal(view.batchSection(), null)
+  assert.equal(view.changes, 1)
+  assert.deepEqual(view.notices, ['已批量处理 1 项质量事项'])
+})
+
+test('场景 8：全部所选行与当前动作冲突时禁用提交并给出可访问原因，切换兼容动作后立即解锁，且 5 种批量动作与服务端状态校验完全一致', async () => {
+  const r1 = makeItem(1, { status: 'resolved', statusLabel: '已解决', version: 2 })
+  const r2 = makeItem(2, { status: 'resolved', statusLabel: '已解决', version: 3 })
+  const inactiveOpen = makeItem(3, { status: 'open', statusLabel: '待处理', active: false, version: 1 })
+  const deferredActive = makeItem(4, { status: 'deferred', statusLabel: '已暂缓', active: true, version: 1 })
+
+  const view = createHarness({
+    resolveQueue: () => makePageData({ items: [r1, r2, inactiveOpen, deferredActive], total: 4 }),
+  })
+
+  // 勾选两条已解决事项
+  view.rowCheckbox(r1.title).onChange({ target: { checked: true } })
+  view.render()
+  view.rowCheckbox(r2.title).onChange({ target: { checked: true } })
+  view.render()
+
+  // 默认 assign 模式：已解决事项不可指派 → 禁用并绑定可访问原因
+  let submit = view.batchSubmitButton()
+  assert.equal(submit.disabled, true)
+  assert.equal(textOf(submit), '应用到 0 项')
+  assert.equal(submit['aria-describedby'], 'oq-batch-scope-hint')
+  assert.ok(textOf(view.byId('oq-batch-scope-hint')).includes('请改选条目或切换批量动作'))
+  await submit.onClick()
+  assert.equal(view.requests.length, 0)
+
+  // 切换到 resolve：同样全部冲突并禁用
+  view.batchModeSelect().onValueChange('resolve')
+  view.render()
+  submit = view.batchSubmitButton()
+  assert.equal(submit.disabled, true)
+  assert.equal(textOf(submit), '应用到 0 项')
+  assert.equal(submit['aria-describedby'], 'oq-batch-scope-hint')
+  assert.ok(textOf(view.byId('oq-batch-scope-hint')).includes('已解决的事项不支持重复解决'))
+
+  // 切换到 reopen：全部符合，立即解锁且原因清除
+  view.batchModeSelect().onValueChange('reopen')
+  view.render()
+  submit = view.batchSubmitButton()
+  assert.equal(submit.disabled, false)
+  assert.equal(textOf(submit), '应用到 2 项')
+  assert.equal(submit['aria-describedby'], undefined)
+  assert.equal(view.byId('oq-batch-scope-hint'), null)
+
+  // 切换到 note：无行状态限制（仅受空备注约束），填备注后可直接提交
+  view.batchModeSelect().onValueChange('note')
+  view.render()
+  assert.equal(view.byId('oq-batch-scope-hint'), null)
+  assert.equal(view.batchSubmitButton().disabled, true)
+  assert.equal(view.batchSubmitButton()['aria-describedby'], 'oq-batch-note-hint')
+  view.batchInput().onValueChange('补充审计说明')
+  view.render()
+  submit = view.batchSubmitButton()
+  assert.equal(submit.disabled, false)
+  assert.equal(textOf(submit), '应用到 2 项')
+  assert.equal(submit['aria-describedby'], undefined)
+
+  // 切回 reopen 并提交，确认两条已解决项均被提交
+  view.batchModeSelect().onValueChange('reopen')
+  view.render()
+  view.batchSubmitButton().onClick()
+  await view.flushAsync()
+  assert.equal(view.requests.length, 1)
+  assert.deepEqual(view.requests[0].body, {
+    action: 'batch',
+    op: 'reopen',
+    items: [{ id: 'q-01', version: 2 }, { id: 'q-02', version: 3 }],
+  })
+
+  // 核对 active=false 与 deferred 规则与服务端 transitionAllowed 100% 一致
+  view.rowCheckbox(inactiveOpen.title).onChange({ target: { checked: true } })
+  view.render()
+  view.rowCheckbox(deferredActive.title).onChange({ target: { checked: true } })
+  view.render()
+
+  // assign: 仅 active && status!=='resolved' -> deferredActive(可) / inactiveOpen(不可)
+  view.batchModeSelect().onValueChange('assign')
+  view.render()
+  assert.equal(textOf(view.batchSubmitButton()), '应用到 1 项')
+  assert.equal(view.batchSubmitButton().disabled, false)
+
+  // defer: 仅 active && status∈{open,assigned} -> 二者均不可
+  view.batchModeSelect().onValueChange('defer')
+  view.render()
+  assert.equal(textOf(view.batchSubmitButton()), '应用到 0 项')
+  assert.equal(view.batchSubmitButton().disabled, true)
+  assert.ok(textOf(view.byId('oq-batch-scope-hint')).includes('仅待处理或已指派的活跃事项可暂缓'))
+
+  // resolve: status∈{open,assigned,deferred}（不要求 active）-> 二者均可
+  view.batchModeSelect().onValueChange('resolve')
+  view.render()
+  assert.equal(textOf(view.batchSubmitButton()), '应用到 2 项')
+  assert.equal(view.batchSubmitButton().disabled, false)
+  assert.equal(view.byId('oq-batch-scope-hint'), null)
+
+  // reopen: 仅 status==='resolved' -> 二者均不可
+  view.batchModeSelect().onValueChange('reopen')
+  view.render()
+  assert.equal(textOf(view.batchSubmitButton()), '应用到 0 项')
+  assert.equal(view.batchSubmitButton().disabled, true)
+  assert.ok(textOf(view.byId('oq-batch-scope-hint')).includes('仅已解决事项可重新打开'))
+})
