@@ -21,7 +21,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -109,7 +109,10 @@ def parse_head_html(html: str) -> dict:
         "og:site_name": meta_all("property", "og:site_name"),
         "og:type": meta_all("property", "og:type"),
         "twitter:card": meta_all("name", "twitter:card"),
+        "twitter:title": meta_all("name", "twitter:title"),
+        "twitter:description": meta_all("name", "twitter:description"),
         "twitter:image": meta_all("name", "twitter:image"),
+        "twitter:image:alt": meta_all("name", "twitter:image:alt"),
         "head_origins": origins,
     }
 
@@ -155,7 +158,10 @@ def extract_dom_head(page) -> dict:
                 'og:site_name': metaAll('property', 'og:site_name'),
                 'og:type': metaAll('property', 'og:type'),
                 'twitter:card': metaAll('name', 'twitter:card'),
+                'twitter:title': metaAll('name', 'twitter:title'),
+                'twitter:description': metaAll('name', 'twitter:description'),
                 'twitter:image': metaAll('name', 'twitter:image'),
+                'twitter:image:alt': metaAll('name', 'twitter:image:alt'),
                 head_origins: headOrigins,
                 overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
                 scrollWidth: document.documentElement.scrollWidth,
@@ -175,10 +181,12 @@ def http_get(origin: str, path: str) -> dict:
         with opener.open(req, timeout=10) as resp:
             status = resp.status
             headers = {k.lower(): v for k, v in resp.headers.items()}
+            robots_headers = resp.headers.get_all("X-Robots-Tag", [])
             body = resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as err:
         status = err.code
         headers = {k.lower(): v for k, v in err.headers.items()}
+        robots_headers = err.headers.get_all("X-Robots-Tag", [])
         body = err.read().decode("utf-8", "replace")
     parsed = parse_head_html(body) if "text/html" in headers.get("content-type", "") else {}
     return {
@@ -186,7 +194,8 @@ def http_get(origin: str, path: str) -> dict:
         "status": status,
         "content_type": headers.get("content-type", ""),
         "x_swan_handler": headers.get("x-swan-handler", ""),
-        "x_robots_tag": headers.get("x-robots-tag", ""),
+        "x_robots_tag": ", ".join(robots_headers),
+        "x_robots_tag_values": robots_headers,
         "head": parsed,
         "raw_json": json.loads(body) if "application/json" in headers.get("content-type", "") else None,
     }
@@ -297,10 +306,17 @@ def wait_hydrated(page) -> None:
     page.evaluate(
         """async () => {
             const deadline = performance.now() + 10000;
-            while (window.$_TSR && performance.now() < deadline) {
-                await new Promise(r => setTimeout(r, 40));
-            }
-            while (document.querySelector('main[aria-busy="true"]') && performance.now() < deadline) {
+            const params = new URLSearchParams(location.search);
+            const ready = () => {
+                if (window.$_TSR || document.querySelector('main[aria-busy="true"]')) return false;
+                if (document.querySelector('main[data-not-found],main[data-unlisted]')) return true;
+                if (params.has('project')) return document.querySelector('main.sw-detail h1');
+                if (params.has('author')) return document.querySelector('.cpp-profile, .uc-empty');
+                if (params.has('item')) return document.querySelector('.uc-single, .uc-empty');
+                if (params.has('feature')) return document.querySelector('.ed-banner, .ed-expired');
+                return true;
+            };
+            while (!ready() && performance.now() < deadline) {
                 await new Promise(r => setTimeout(r, 40));
             }
             await new Promise(r => setTimeout(r, 450));
@@ -344,7 +360,7 @@ def set_switch_published(admin_page, published: bool, cached_name: str | None = 
     return name
 
 
-def spa_navigate(page, target_path: str) -> None:
+def spa_navigate(page, target_path: str, errors: list[str] | None = None) -> None:
     """Trigger client-side SPA navigation via History API + popstate (TanStack Router listener)."""
     page.evaluate(
         """(target) => {
@@ -353,7 +369,20 @@ def spa_navigate(page, target_path: str) -> None:
         }""",
         target_path,
     )
-    page.wait_for_timeout(900)
+    # Wait for the destination UI, never for the metadata we intend to check.
+    # A slow route may still be rendering the previous valid card at 900 ms.
+    ready = page.evaluate(
+        """async () => {
+            const deadline = performance.now() + 10000;
+            const mounted = () => document.querySelector('main[data-not-found], main[data-unlisted], .uc-community .uc-empty');
+            while (!mounted() && performance.now() < deadline)
+                await new Promise(resolve => setTimeout(resolve, 40));
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return Boolean(mounted());
+        }"""
+    )
+    if not ready and errors is not None:
+        errors.append(f"invalid-resource UI did not settle on {target_path}")
 
 
 def inspect_static_dir(static_dir: Path, expected_origin: str) -> dict:
@@ -433,62 +462,156 @@ def launch_chromium(pw, origin: str):
         raise
 
 
+CARD_FIELDS = (
+    "description", "canonical", "og:url", "og:title", "og:description", "og:image",
+    "og:image:alt", "og:locale", "og:site_name", "og:type",
+    "twitter:title", "twitter:description", "twitter:image", "twitter:image:alt", "twitter:card",
+)
+
+
+def _has_noindex(robots_list: list[str], x_robots_tag: str = "") -> bool:
+    # A crawler-specific directive such as "googlebot: noindex" is not a site-wide ban.
+    values = list(robots_list or [])
+    if x_robots_tag and not re.match(r"^\s*[\w-]+\s*:", x_robots_tag):
+        values.append(x_robots_tag)
+    return any("noindex" in re.split(r"[,\s]+", (value or "").lower()) for value in values)
+
+
+def _noindex_evidence(page: dict) -> dict[str, bool]:
+    headers = page["server"].get("x_robots_tag_values", [page["server"].get("x_robots_tag", "")])
+    return {
+        "raw_meta": _has_noindex((page["server"]["head"] or {}).get("robots", [])),
+        "x_robots_tag": any(_has_noindex([], header) for header in headers),
+        "desktop_meta": _has_noindex(page["desktop"]["dom"].get("robots", [])),
+        "mobile_meta": _has_noindex(page["mobile"]["dom"].get("robots", [])),
+    }
+
+
+def _card(view: dict) -> dict:
+    return {
+        "title": view.get("documentTitle", view.get("title", "")),
+        **{key: view.get(key, []) for key in CARD_FIELDS},
+        "hreflangs": sorted(view.get("hreflangs", []), key=lambda row: (row["hreflang"], row["href"])),
+    }
+
+
 def build_page_comparison(srv: dict, d_resp, d_dom: dict, m_resp, m_dom: dict) -> dict:
-    s_head = srv["head"] or {}
-    raw = {
-        "status": srv["status"],
-        "title": s_head.get("title", ""),
-        "canonical": s_head.get("canonical", []),
-        "og:url": s_head.get("og:url", []),
-        "og:title": s_head.get("og:title", []),
-        "robots": s_head.get("robots", []),
-        "x_robots_tag": srv.get("x_robots_tag", ""),
-        "head_origins": s_head.get("head_origins", []),
-    }
-    desktop = {
-        "status": d_resp.status if d_resp else None,
-        "title": d_dom.get("documentTitle", ""),
-        "canonical": d_dom.get("canonical", []),
-        "og:url": d_dom.get("og:url", []),
-        "og:title": d_dom.get("og:title", []),
-        "robots": d_dom.get("robots", []),
-        "overflow": bool(d_dom.get("overflow")),
-        "head_origins": d_dom.get("head_origins", []),
-        "unlisted": bool(d_dom.get("unlisted")),
-        "not_found": bool(d_dom.get("notFound")),
-    }
-    mobile = {
-        "status": m_resp.status if m_resp else None,
-        "title": m_dom.get("documentTitle", ""),
-        "canonical": m_dom.get("canonical", []),
-        "og:url": m_dom.get("og:url", []),
-        "og:title": m_dom.get("og:title", []),
-        "robots": m_dom.get("robots", []),
-        "overflow": bool(m_dom.get("overflow")),
-        "head_origins": m_dom.get("head_origins", []),
-        "unlisted": bool(m_dom.get("unlisted")),
-        "not_found": bool(m_dom.get("notFound")),
-    }
-    changed_fields = []
-    for key in ("title", "canonical", "og:url", "og:title", "robots"):
-        if raw[key] != desktop[key] or raw[key] != mobile[key]:
-            changed_fields.append(key)
+    def view(head, status):
+        return {
+            **_card(head), "status": status, "robots": head.get("robots", []),
+            "head_origins": head.get("head_origins", []),
+        }
+
+    def browser_view(dom, response):
+        return {
+            **view(dom, response.status if response else None),
+            "overflow": bool(dom.get("overflow")), "unlisted": bool(dom.get("unlisted")),
+            "not_found": bool(dom.get("notFound")),
+        }
+
+    raw = view(srv["head"] or {}, srv["status"])
+    raw["x_robots_tag"] = srv.get("x_robots_tag", "")
+    desktop = browser_view(d_dom, d_resp)
+    mobile = browser_view(m_dom, m_resp)
+    keys = ("title", *CARD_FIELDS, "hreflangs", "robots")
     return {
         "raw_html": raw,
         "desktop_1440": desktop,
         "mobile_390": mobile,
-        "changed_after_hydration": changed_fields,
-        "desktop_mobile_match": all(
-            desktop[k] == mobile[k] for k in ("title", "canonical", "og:url", "og:title", "robots")
-        ),
+        "noindex_evidence": _noindex_evidence({"server": srv, "desktop": {"dom": d_dom}, "mobile": {"dom": m_dom}}),
+        "changed_after_hydration": [key for key in keys if raw[key] != desktop[key] or raw[key] != mobile[key]],
+        "desktop_mobile_match": all(desktop[key] == mobile[key] for key in keys),
     }
 
 
-def _has_noindex(robots_list: list[str], x_robots_tag: str = "") -> bool:
-    values = list(robots_list or [])
-    if x_robots_tag:
-        values.append(x_robots_tag)
-    return any("noindex" in (v or "").lower() for v in values)
+def _list_path(path: str) -> str:
+    # Use the exact locale and listing route. Never admit an old resource query.
+    match = re.fullmatch(r"((?:/(?:en|ko|ja|tr))?/(?:community|components|sites))(?:/[^/]+)?", urlsplit(path).path)
+    return match[1] if match else ""
+
+
+def _accepted_statuses(page: dict) -> list[int]:
+    parts = urlsplit(page["path"])
+    keys = parse_qs(parts.query)
+    listing = _list_path(page["path"])
+    permalink = parts.path == listing and (
+        (listing.endswith("/community") and ("author" in keys or "item" in keys))
+        or (listing.endswith("/sites") and "project" in keys)
+    )
+    if page.get("expect_noindex") and permalink:
+        return [404, 200]  # A 200 must also pass the server, DOM and fallback-card checks below.
+    return [page["expected_status"]]
+
+
+def _generic_issues(view: dict, listing: dict | None, url: str) -> dict:
+    """Compare with the public listing on this build, not an arbitrary query-less URL."""
+    actual = _card(view)
+    if not listing:
+        return {"missing_reference": url}
+    reference = _card(listing)
+    differences = {key: value for key, value in actual.items() if value != reference[key]}
+    if not actual["title"] or not actual["description"]:
+        differences["incomplete_summary"] = True
+    for key in ("canonical", "og:url"):
+        if actual[key] != [url]:
+            differences[key] = actual[key]
+    return differences
+
+
+def _default_art(url: str, origin: str) -> bool:
+    return bool(re.fullmatch(re.escape(origin) + r"/(?:assets/crystal-1152-[\w-]+\.webp|apple-touch-icon\.png)", url))
+
+
+def _transition_issues(
+    before: dict, after: dict, target: str, listing: dict | None, origin: str, missing: bool,
+    previous_target: dict | None = None,
+) -> dict:
+    issues = {}
+    fallback_url = origin + _list_path(target)
+    # An unpublished destination can retain its own old title as well as the
+    # title of the page we navigated from. Use the captured published card.
+    prior = (before, previous_target) if previous_target else (before,)
+    old_titles = {
+        title for view in prior
+        for title in (view.get("documentTitle"), *view.get("titleTags", []),
+                      *view.get("og:title", []), *view.get("twitter:title", []))
+        if title
+    }
+    for key, values in (
+        ("stale_title", [after.get("documentTitle"), *after.get("titleTags", [])]),
+        ("stale_og_title", after.get("og:title", [])),
+        ("stale_twitter_title", after.get("twitter:title", [])),
+    ):
+        retained = sorted(old_titles.intersection(values))
+        if retained:
+            issues[key] = retained
+
+    old_images = {url for view in prior for field in ("og:image", "twitter:image") for url in view.get(field, [])}
+    for field in ("og:image", "twitter:image"):
+        retained = [url for url in after.get(field, []) if url in old_images and not _default_art(url, origin)]
+        if retained:
+            issues["stale_" + field.replace(":", "_")] = retained
+
+    old_canon = {url for view in prior for field in ("canonical", "og:url") for url in view.get(field, [])}
+    for field, name in (("canonical", "stale_canonical"), ("og:url", "stale_og_url")):
+        retained = [url for url in after.get(field, []) if url in old_canon and url != fallback_url]
+        if retained:
+            issues[name] = retained
+
+    if missing or after.get("notFound"):
+        if not _has_noindex(after.get("robots", [])):
+            issues["missing_noindex_after"] = after.get("robots", [])
+        if after.get("notFound"):
+            for field in ("canonical", "og:url", "og:image", "twitter:image", "hreflangs"):
+                if after.get(field):
+                    issues["not_found_" + field.replace(":", "_")] = after[field]
+        else:
+            if origin + target != fallback_url and origin + target in after.get("canonical", []):
+                issues["invalid_target_canonical"] = after["canonical"]
+            mismatch = _generic_issues(after, listing, fallback_url)
+            if mismatch:
+                issues["invalid_fallback"] = mismatch
+    return issues
 
 
 def _site_origins(origins: list[str]) -> list[str]:
@@ -540,7 +663,7 @@ def collect_deviations(report: dict, expected_origin: str) -> list[dict]:
             )
         dups = {
             k: head.get(k, [])
-            for k in ("titles", "canonical", "description", "robots", "og:title", "og:description", "og:url", "og:image")
+            for k in ("titles", "robots", *CARD_FIELDS)
             if len(head.get(k, [])) > 1
         }
         if dups:
@@ -554,6 +677,10 @@ def collect_deviations(report: dict, expected_origin: str) -> list[dict]:
 
     # 2) Runtime page checks
     runtime = report.get("runtime") or {}
+    listings = {
+        page["path"]: page["server"]["head"] for page in runtime.get("pages", [])
+        if page["path"] == _list_path(page["path"]) and page["server"]["status"] == 200
+    }
     for page in runtime.get("pages") or []:
         path = page["path"]
         expected_status = page["expected_status"]
@@ -561,14 +688,16 @@ def collect_deviations(report: dict, expected_origin: str) -> list[dict]:
         d_status = page["desktop"]["status"]
         m_status = page["mobile"]["status"]
 
-        if srv_status != expected_status or d_status != expected_status or m_status != expected_status:
+        allowed = _accepted_statuses(page)
+        if srv_status not in allowed or d_status != srv_status or m_status != srv_status:
             add(
                 "http_status_mismatch",
                 "runtime_page",
                 path,
-                f"实际 HTTP 状态码与 expected_status({expected_status}) 不符: raw={srv_status}, desktop={d_status}, mobile={m_status}",
+                f"HTTP 状态应一致，允许 {allowed}，实际为 raw={srv_status}, desktop={d_status}, mobile={m_status}",
                 {
                     "expected_status": expected_status,
+                    "accepted_statuses": allowed,
                     "raw_html_status": srv_status,
                     "desktop_status": d_status,
                     "mobile_status": m_status,
@@ -612,7 +741,7 @@ def collect_deviations(report: dict, expected_origin: str) -> list[dict]:
             ("mobile_390", page["mobile"]["dom"] or {}, "titleTags"),
         ):
             dups = {}
-            for key in (title_key, "canonical", "description", "robots", "og:title", "og:description", "og:url", "og:image"):
+            for key in (title_key, "robots", *CARD_FIELDS):
                 vals = obj.get(key, [])
                 if len(vals) > 1:
                     dups[key] = vals
@@ -628,112 +757,94 @@ def collect_deviations(report: dict, expected_origin: str) -> list[dict]:
                 {"views": dup_views},
             )
 
-        # Missing expected noindex on invalid/missing resources
-        if page.get("expect_noindex"):
-            s_head = page["server"]["head"] or {}
-            d_dom = page["desktop"]["dom"] or {}
-            m_dom = page["mobile"]["dom"] or {}
-            raw_meta_noindex = _has_noindex(s_head.get("robots", []))
-            raw_header_noindex = _has_noindex([], page["server"].get("x_robots_tag", ""))
-            d_noindex = _has_noindex(d_dom.get("robots", []))
-            m_noindex = _has_noindex(m_dom.get("robots", []))
+        # A true HTTP 404 stands on its own. An invalid query served with a
+        # 200 must be blocked by the server AND by both hydrated documents.
+        if page.get("expect_noindex") and srv_status == 200:
+            evidence = _noindex_evidence(page)
             missing_parts = []
-            if not raw_meta_noindex and not raw_header_noindex:
-                missing_parts.append("raw_html(meta与X-Robots-Tag均缺失)")
-            elif not raw_meta_noindex and raw_header_noindex:
-                missing_parts.append("raw_html(仅X-Robots-Tag有noindex，缺少meta robots)")
-            if not d_noindex:
+            if not (evidence["raw_meta"] or evidence["x_robots_tag"]):
+                missing_parts.append("raw_html(meta 与 X-Robots-Tag 均缺失)")
+            if not evidence["desktop_meta"]:
                 missing_parts.append("desktop_1440 DOM")
-            if not m_noindex:
+            if not evidence["mobile_meta"]:
                 missing_parts.append("mobile_390 DOM")
             if missing_parts:
                 add(
-                    "missing_expected_noindex",
-                    "runtime_page",
-                    path,
+                    "missing_expected_noindex", "runtime_page", path,
                     f"失效资源缺少预期 noindex: {', '.join(missing_parts)}",
                     {
-                        "raw_html_robots": s_head.get("robots", []),
+                        "noindex_evidence": evidence,
+                        "raw_html_robots": (page["server"]["head"] or {}).get("robots", []),
                         "x_robots_tag": page["server"].get("x_robots_tag", ""),
-                        "desktop_1440_robots": d_dom.get("robots", []),
-                        "mobile_390_robots": m_dom.get("robots", []),
+                        "desktop_1440_robots": page["desktop"]["dom"].get("robots", []),
+                        "mobile_390_robots": page["mobile"]["dom"].get("robots", []),
                     },
                 )
+            listing_path = _list_path(path)
+            differences = {}
+            for view, current in (
+                ("raw_html", page["server"]["head"] or {}),
+                ("desktop_1440", page["desktop"]["dom"]),
+                ("mobile_390", page["mobile"]["dom"]),
+            ):
+                mismatch = _generic_issues(current, listings.get(listing_path), expected_origin + listing_path)
+                if mismatch:
+                    differences[view] = mismatch
+            if differences:
+                add(
+                    "invalid_fallback_summary", "runtime_page", path,
+                    f"失效链接未使用 {listing_path} 的通用摘要: {', '.join(differences)}",
+                    {"views": differences},
+                )
 
-    # 3) SPA transition checks (stale title / og:title / og:image / canonical / missing noindex)
+    # 3) Check the destination as well as comparing with the previous page.
     for trans in runtime.get("spa_transitions") or []:
-        before = trans["before"]
-        after = trans["after"]
-        to_path = trans["to"]
-        issues: list[str] = []
-        details: dict = {"from": trans["from"], "to": to_path, "scenario": trans["scenario"]}
-
-        before_og_titles = [t for t in before.get("og:title", []) if t]
-        after_og_titles = [t for t in after.get("og:title", []) if t]
-        if before_og_titles and after_og_titles and after_og_titles == before_og_titles and after.get("documentTitle") != before.get("documentTitle"):
-            issues.append(f"残留旧 og:title={after_og_titles}")
-            details["stale_og_title"] = after_og_titles
-
-        before_images = [u for u in before.get("og:image", []) if u]
-        after_images = [u for u in after.get("og:image", []) if u]
-        if before_images and after_images and any(img in before_images for img in after_images):
-            issues.append(f"残留旧 og:image={after_images}")
-            details["stale_og_image"] = after_images
-
-        before_canon = [u for u in before.get("canonical", []) if u]
-        after_canon = [u for u in after.get("canonical", []) if u]
-        before_specific_canon = [u for u in before_canon if urlsplit(u).query or urlsplit(u).path == urlsplit(trans["from"]).path]
-        if before_specific_canon and after_canon:
-            carried = [u for u in after_canon if u in before_specific_canon and urlsplit(u).path + (("?" + urlsplit(u).query) if urlsplit(u).query else "") != to_path]
-            if carried:
-                issues.append(f"残留旧 canonical={carried}")
-                details["stale_canonical"] = carried
-
-        expects_missing_after = bool(trans.get("expect_noindex_after")) or bool(after.get("notFound"))
-        if expects_missing_after:
-            if not _has_noindex(after.get("robots", [])):
-                issues.append("SPA 切到失效页后 DOM 缺少 noindex")
-                details["missing_noindex_after"] = after.get("robots", [])
-            if after.get("notFound") and after_canon and "stale_canonical" not in details:
-                issues.append(f"notFound 页仍残留 canonical={after_canon}")
-                details["not_found_canonical"] = after_canon
-            if not after.get("notFound") and any(to_path in u for u in after_canon):
-                issues.append(f"失效资源 SPA 切换后 canonical 指向失效地址={after_canon}")
-                details["invalid_target_canonical"] = after_canon
-
+        target = trans["to"]
+        issues = _transition_issues(
+            trans["before"], trans["after"], target, listings.get(_list_path(target)),
+            expected_origin, bool(trans.get("expect_noindex_after")),
+        )
         if issues:
             add(
-                "spa_stale_meta",
-                "spa_transition",
-                f"{trans['from']} -> {to_path}",
-                f"{trans['scenario']}: " + "；".join(issues),
-                details,
+                "spa_stale_meta", "spa_transition", f"{trans['from']} -> {target}",
+                f"{trans['scenario']}: {', '.join(issues)}",
+                {"from": trans["from"], "to": target, "scenario": trans["scenario"], **issues},
             )
 
-    # 4) Unpublish `switch` SPA audit
+    # 4) The unpublished component must never keep either detail page's
+    # canonical. Its public component-list fallback is allowed.
     unpub = runtime.get("unpublish_switch") or {}
+    if unpub.get("server"):
+        statuses = [unpub[key]["status"] for key in ("server", "desktop_direct", "mobile_direct")]
+        if statuses != [404, 404, 404]:
+            add("http_status_mismatch", "unpublish_switch", "/components/switch",
+                f"下架后直访应返回 404，实际为 {statuses}", {"statuses": statuses})
     spa_unpub = unpub.get("spa_from_glass_sign_in") or {}
-    spa_after = spa_unpub.get("after") or {}
-    if spa_after:
-        issues = []
-        if not _has_noindex(spa_after.get("robots", [])):
-            issues.append("下架组件经 SPA 进入后 DOM 缺少 noindex")
-        if spa_after.get("canonical"):
-            issues.append(f"下架组件经 SPA 进入后仍保留 canonical={spa_after.get('canonical')}")
-        if spa_after.get("unlisted") and "开关" in (spa_after.get("documentTitle") or ""):
-            issues.append(f"下架提示页仍使用原组件标题={spa_after.get('documentTitle')!r}")
+    after = spa_unpub.get("after") or {}
+    if after:
+        previous_target = next((
+            page["desktop"]["dom"] for page in runtime.get("pages", [])
+            if page["path"] == "/components/switch"
+            and page["desktop"]["dom"].get("canonical") == [expected_origin + "/components/switch"]
+        ), None)
+        issues = _transition_issues(
+            spa_unpub.get("before", {}), after, "/components/switch", listings.get("/components"),
+            expected_origin, True, previous_target,
+        )
+        if not (after.get("unlisted") or after.get("notFound")):
+            issues["missing_unlisted_state"] = True
         if issues:
             add(
-                "spa_stale_meta",
-                "unpublish_switch_spa",
+                "spa_stale_meta", "unpublish_switch_spa",
                 "/components/glass-sign-in -> /components/switch (unpublished)",
-                "；".join(issues),
+                "下架组件回退异常: " + ", ".join(issues),
                 {
-                    "documentTitle": spa_after.get("documentTitle"),
-                    "canonical": spa_after.get("canonical", []),
-                    "robots": spa_after.get("robots", []),
-                    "unlisted": spa_after.get("unlisted"),
-                    "notFound": spa_after.get("notFound"),
+                    "documentTitle": after.get("documentTitle"),
+                    "canonical": after.get("canonical", []),
+                    "robots": after.get("robots", []),
+                    "unlisted": after.get("unlisted"),
+                    "notFound": after.get("notFound"),
+                    **issues,
                 },
             )
 
@@ -856,10 +967,12 @@ def run_runtime_audit(origin: str) -> dict:
                     "role": spec.get("role", ""),
                     "path": path,
                     "expected_status": spec["expected_status"],
+                    "accepted_statuses": _accepted_statuses(spec),
                     "expect_noindex": bool(spec.get("expect_noindex")),
                     "server": {
                         "status": srv["status"],
                         "x_robots_tag": srv["x_robots_tag"],
+                        "x_robots_tag_values": srv["x_robots_tag_values"],
                         "head": srv["head"],
                     },
                     "desktop": {"status": d_resp.status if d_resp else None, "dom": d_dom},
@@ -875,7 +988,7 @@ def run_runtime_audit(origin: str) -> dict:
             tpage.goto(f"/community?item={cover_work['id']}", wait_until="domcontentloaded")
             wait_hydrated(tpage)
             before = extract_dom_head(tpage)
-            spa_navigate(tpage, f"/community?item={missing_work}")
+            spa_navigate(tpage, f"/community?item={missing_work}", errors)
             after_missing_work = extract_dom_head(tpage)
             spa_transitions.append(
                 {
@@ -891,7 +1004,7 @@ def run_runtime_audit(origin: str) -> dict:
             tpage.goto(f"/community?item={cover_work['id']}", wait_until="domcontentloaded")
             wait_hydrated(tpage)
             before2 = extract_dom_head(tpage)
-            spa_navigate(tpage, missing_comp)
+            spa_navigate(tpage, missing_comp, errors)
             after_missing_comp = extract_dom_head(tpage)
             spa_transitions.append(
                 {
@@ -928,7 +1041,7 @@ def run_runtime_audit(origin: str) -> dict:
             tpage.goto(f"/community?author={creator_handle}", wait_until="domcontentloaded")
             wait_hydrated(tpage)
             before = extract_dom_head(tpage)
-            spa_navigate(tpage, f"/community?author={missing_author}")
+            spa_navigate(tpage, f"/community?author={missing_author}", errors)
             after = extract_dom_head(tpage)
             spa_transitions.append(
                 {
@@ -943,7 +1056,7 @@ def run_runtime_audit(origin: str) -> dict:
             tpage.goto(f"/community?author={creator_handle}", wait_until="domcontentloaded")
             wait_hydrated(tpage)
             before_a404 = extract_dom_head(tpage)
-            spa_navigate(tpage, missing_comp)
+            spa_navigate(tpage, missing_comp, errors)
             after_a404 = extract_dom_head(tpage)
             spa_transitions.append(
                 {
@@ -963,7 +1076,7 @@ def run_runtime_audit(origin: str) -> dict:
             tpage.goto(f"/community?tab=picks&feature={feature_id}", wait_until="domcontentloaded")
             wait_hydrated(tpage)
             before_f = extract_dom_head(tpage)
-            spa_navigate(tpage, missing_comp)
+            spa_navigate(tpage, missing_comp, errors)
             after_f = extract_dom_head(tpage)
             spa_transitions.append(
                 {
@@ -982,7 +1095,7 @@ def run_runtime_audit(origin: str) -> dict:
         tpage.goto("/components/switch", wait_until="domcontentloaded")
         wait_hydrated(tpage)
         before = extract_dom_head(tpage)
-        spa_navigate(tpage, missing_comp)
+        spa_navigate(tpage, missing_comp, errors)
         after = extract_dom_head(tpage)
         spa_transitions.append(
             {
@@ -995,6 +1108,20 @@ def run_runtime_audit(origin: str) -> dict:
             }
         )
         tpage.close()
+
+        # A project and an unavailable permalink share the same route.
+        dpage.goto("/sites?project=site-tide", wait_until="domcontentloaded")
+        wait_hydrated(dpage)
+        before_site = extract_dom_head(dpage)
+        spa_navigate(dpage, "/sites?project=site-not-found", errors)
+        spa_transitions.append({
+            "scenario": "有效网站案例 -> SPA 切到不存在案例",
+            "from": "/sites?project=site-tide",
+            "to": "/sites?project=site-not-found",
+            "expect_noindex_after": True,
+            "before": before_site,
+            "after": extract_dom_head(dpage),
+        })
 
         # 5) Unpublish `switch` via /admin, then verify server 404, browser direct visit (desktop+mobile),
         #    and SPA visit from an existing active session (/components/glass-sign-in -> SPA /components/switch)
@@ -1020,7 +1147,7 @@ def run_runtime_audit(origin: str) -> dict:
                 spa_page.goto("/components/glass-sign-in", wait_until="domcontentloaded")
             wait_hydrated(spa_page)
             spa_before = extract_dom_head(spa_page)
-            spa_navigate(spa_page, "/components/switch")
+            spa_navigate(spa_page, "/components/switch", errors)
             spa_after = extract_dom_head(spa_page)
             spa_page.close()
 
@@ -1085,7 +1212,7 @@ def print_observation_summary(report: dict) -> None:
             raw = cmp["raw_html"]
             d = cmp["desktop_1440"]
             m = cmp["mobile_390"]
-            print(f"  {row['path']} [{row['group']} | expected_status={row['expected_status']}]")
+            print(f"  {row['path']} [{row['group']} | accepted_statuses={row['accepted_statuses']}]")
             print(
                 f"    raw_html    : status={raw['status']} title={raw['title']!r} "
                 f"canonical={_fmt_list(raw['canonical'])} og:url={_fmt_list(raw['og:url'])} "
@@ -1103,6 +1230,16 @@ def print_observation_summary(report: dict) -> None:
             )
             if cmp["changed_after_hydration"]:
                 print(f"    diff(raw->dom): {', '.join(cmp['changed_after_hydration'])}")
+
+    print("\n--- Invalid links: noindex evidence (HTTP header / HTML meta / rendered DOM) ---")
+    for page in rt["pages"]:
+        if page.get("expect_noindex"):
+            evidence = _noindex_evidence(page)
+            print(
+                f"  {page['path']} HTTP={page['server']['status']} "
+                f"X-Robots-Tag={evidence['x_robots_tag']} raw_meta={evidence['raw_meta']} "
+                f"desktop_meta={evidence['desktop_meta']} mobile_meta={evidence['mobile_meta']}"
+            )
 
     print(f"\n--- Runtime Errors ({len(rt['runtime_errors'])}) ---")
     if not rt["runtime_errors"]:
@@ -1161,6 +1298,7 @@ def main() -> None:
             "role": p["role"],
             "path": p["path"],
             "expected_status": p["expected_status"],
+            "accepted_statuses": _accepted_statuses(p),
             "comparison": p["comparison"],
         }
         for p in rt["pages"]
