@@ -77,6 +77,15 @@ function fixture(data=member) {
   }
 }
 
+test('重置原因平铺展示，两个选项均需主动确认，不能由界面代选',()=>{
+  const form=fixture().nodes()
+  const options=form.filter(n=>n.props.name==='reason')
+  assert.deepEqual(options.map(n=>n.props.value),['support','compromise'])
+  assert.ok(options.every(n=>n.type==='input'&&n.props.type==='radio'&&n.props.required&&
+    !n.props.defaultChecked&&!n.props.checked))
+  assert.ok(!form.some(n=>n.type==='select'))
+})
+
 test('只有服务端明确允许的普通用户才能直接重置，切换站长或成员会重建对话框',()=>{
   const f=fixture()
   assert.equal(f.canReset(member,'owner'),true)

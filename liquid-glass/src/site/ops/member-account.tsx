@@ -237,21 +237,19 @@ function TemporaryReset({data:d, account, busy, lock, update, done, issue}:{
   }
   if(!result)return <form className="ma-verify ma-temporary" onSubmit={submit}>
     <h4 ref={heading} tabIndex={-1}>直接重置密码</h4>
-    <p>{demo?'独立演示会生成固定的临时密码。':'系统会随机生成临时密码。'}用户须在 15 分钟内设置新密码，再重新登录。</p>
-    <label className="ma-reason">重置原因
-      <select required name="reason" defaultValue="" disabled={busy}>
-        <option value="" disabled>请选择原因</option>
-        <option value="support">用户申请协助找回</option>
-        <option value="compromise">账号疑似被盗</option>
-      </select>
-    </label>
-    <label><input type="checkbox" name="identity" required disabled={busy}/>已通过独立渠道核验用户本人身份</label>
-    <label><input type="checkbox" name="impact" required disabled={busy}/>确认使原密码、所有登录会话、验证码、恢复码及恢复授权立即失效</label>
+    <p>{demo?'独立演示使用固定临时密码。':'本次会随机生成临时密码。'}有效期 15 分钟，用户首次登录须先设置新密码。</p>
+    <fieldset className="ma-reason" disabled={busy}>
+      <legend>重置原因</legend>
+      <label><input type="radio" name="reason" required value="support"/>本人申请找回</label>
+      <label><input type="radio" name="reason" required value="compromise"/>疑似账号被盗</label>
+    </fieldset>
+    <label><input type="checkbox" name="identity" required disabled={busy}/>我已通过独立渠道核实用户身份</label>
+    <label><input type="checkbox" name="impact" required disabled={busy}/>我确认所有设备将立即退出，原密码、验证码、恢复码及恢复授权同时失效</label>
     {!demo&&<GlassInput required name="currentPassword" autoComplete="current-password" type="password"
       aria-label="站长当前密码" placeholder="站长当前密码" className="ma-secondary w-full" material="tinted" clearable={false} maxLength={128} disabled={busy}/>}
     <div>
-      <GlassButton size="sm" type="button" material="tinted" className="ma-secondary" disabled={busy} onClick={()=>done()}>取消</GlassButton>
-      <GlassButton size="sm" type="submit" material="tinted" className="ma-apply" disabled={busy}>{busy?'正在重置…':'确认直接重置密码'}</GlassButton>
+      <button type="button" className="ma-text-action ma-back" disabled={busy} onClick={()=>done()}>取消</button>
+      <GlassButton size="sm" type="submit" material="tinted" className="ma-apply" disabled={busy}>{busy?'正在重置…':'确认重置密码'}</GlassButton>
     </div>
   </form>
   async function copyPassword() {
@@ -301,7 +299,7 @@ function Security({data:d, busy, action, choose, perform, direct}:{
         {!d.demo&&<GlassInput required name="currentPassword" autoComplete="current-password" type="password"
           aria-label="站长当前密码" placeholder="站长当前密码" maxLength={128} disabled={busy}/>}
       </>}
-      <div><GlassButton size="sm" type="button" disabled={busy} onClick={()=>choose(null)}>取消</GlassButton>
+      <div><button type="button" className="ma-text-action ma-back" disabled={busy} onClick={()=>choose(null)}>取消</button>
         <GlassButton size="sm" type="submit" material="tinted" disabled={busy} className="ma-apply">{busy?'正在处理…':'确认'+op.label}</GlassButton>
       </div>
     </form>
@@ -318,12 +316,17 @@ function Security({data:d, busy, action, choose, perform, direct}:{
         <header><h4>重置密码</h4>
           {direct&&<GlassButton size="sm" material="tinted" className="ma-apply" onClick={()=>choose('temporary')}>直接重置密码</GlassButton>}
         </header>
-        <p>{r.delivery ? d.demo?'验证码发往该用户的演示收件箱，站长不可见。':'优先使用绑定邮箱，验证码仅发送给用户本人。':
-          d.verified?'站点邮件服务尚未启用，请先检查发件设置。':'没有已验证邮箱。'}{!r.delivery&&r.expiry?'可核验身份后批准使用已保存的恢复码。':''}</p>
-        {r.delivery&&<GlassButton size="sm" className="ma-apply" material="tinted" onClick={()=>choose('send')}>{operations.send.label}</GlassButton>}
-        {r.expiry&&<GlassButton size="sm" onClick={()=>choose(r.authorized?'cancel':'authorize')}>{r.authorized?operations.cancel.label:operations.authorize.label}</GlassButton>}
-        {!r.expiry&&!r.delivery&&<small>{direct?'用户也未设置恢复码。直接重置前，请先独立核验用户身份。':'请用户在已登录的设备上绑定邮箱或生成恢复码。'}</small>}
-        {d.sessions>0&&<GlassButton size="sm" className="ma-end" onClick={()=>choose('signOut')}>{operations.signOut.label}</GlassButton>}
+        {direct&&<p>先核实本人身份，再签发临时密码。用户下次登录须设置新密码。</p>}
+        {(r.delivery||!!r.expiry)&&<div className="ma-alternatives">
+          {r.delivery&&<button type="button" className="ma-text-action" onClick={()=>choose('send')}>{operations.send.label}</button>}
+          {!!r.expiry&&<button type="button" className="ma-text-action" onClick={()=>choose(r.authorized?'cancel':'authorize')}>{r.authorized?operations.cancel.label:operations.authorize.label}</button>}
+        </div>}
+        {!r.delivery&&d.verified&&<small>站点邮件服务尚未启用，请检查发件设置。</small>}
+        {!direct&&!r.expiry&&!r.delivery&&<small>请用户在已登录的设备上绑定邮箱或生成恢复码。</small>}
+        {d.sessions>0&&<div className="ma-device-action">
+          <span>设备管理</span>
+          <button type="button" className="ma-text-action ma-end" onClick={()=>choose('signOut')}>{operations.signOut.label}</button>
+        </div>}
       </section>
     }
   </>

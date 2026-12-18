@@ -63,6 +63,8 @@
 .ma-plan[data-state=expired],.ma-plan[data-state=refunded] { color:var(--ops-muted,var(--muted-foreground)); }
 .ma-plan svg { flex:none; }
 .ma-card.ops-grid-user {
+  /* The portal may sample its dim backdrop before the page settles. */
+  --glass-tint:var(--surface);
   --ma-hairline:color-mix(in srgb,currentColor 10%,transparent);
   --ma-muted:color-mix(in srgb,currentColor 76%,transparent);
   width:min(32rem,calc(100vw - 1.5rem));
@@ -124,47 +126,69 @@
 .ma-security,.ma-verify,.ma-plan-history { display:flex; flex-direction:column; gap:.75rem; }
 .ma-security p,.ma-verify p,.ma-plan-history p { color:var(--ma-muted); }
 .ma-body h4 { font-size:var(--text-body-sm); font-weight:600; }
-.ma-security button,.ma-verify>div button { font-size:var(--text-body-sm); min-height:2.5rem; }
+.ma-verify>div button { font-size:var(--text-ui); min-height:2rem; }
 .ma-security header { display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; }
-.ma-security header button,.ma-temporary>div button { min-height:2rem; font-size:var(--text-ui); }
+.ma-security header button { min-height:2rem; font-size:var(--text-ui); }
+.ma-security { gap:.45rem; }
+.ma-alternatives,.ma-device-action { display:flex; align-items:center; flex-wrap:wrap; gap:.25rem 1rem; }
+.ma-device-action { justify-content:space-between; border-top:1px solid var(--ma-hairline); margin-top:.25rem; padding-top:.625rem; }
+.ma-device-action>span { font-weight:550; }
+.ma-text-action {
+  cursor:pointer; min-height:2rem; background:transparent; color:var(--kind-improved);
+  font-size:var(--text-ui); font-weight:550; border-radius:.35rem;
+}
+.ma-text-action:hover { text-decoration:underline; text-underline-offset:3px; }
+.ma-text-action:disabled { cursor:default; opacity:.6; }
+.ma-back { min-width:3rem; color:inherit; }
 .ma-temporary { gap:.625rem; }
 .ma-card[data-glass-tone=light] { color-scheme:light; }
 .ma-card[data-glass-tone=dark] { color-scheme:dark; }
-.ma-temporary :is(code,select),.ma-body .ma-secondary {
+.ma-temporary code,.ma-body .ma-secondary {
   color:CanvasText; background:color-mix(in srgb,Canvas 90%,CanvasText);
 }
-.ma-temporary .ma-reason { justify-content:space-between; flex-wrap:wrap; }
-.ma-reason select {
-  border:1px solid var(--ma-hairline);
-  border-radius:.65rem; min-height:2.125rem; padding-inline:.65rem; max-width:100%;
+.ma-reason {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9.25rem),1fr));
+  min-width:0; gap:.5rem; padding:0; margin-block:.25rem;
 }
+.ma-reason legend { font-weight:550; margin-bottom:.5rem; }
+.ma-reason label {
+  gap:.5rem; border:1px solid color-mix(in srgb,currentColor 18%,transparent);
+  border-radius:.75rem; padding:.5rem .75rem; font-weight:500;
+}
+.ma-reason label:has(:checked) {
+  color:var(--kind-improved); border-color:currentColor;
+  background:color-mix(in srgb,currentColor 6%,transparent);
+}
+.ma-reason input[type=radio] {
+  margin:0; width:1rem; height:1rem; flex:none; border-radius:50%;
+  background:var(--surface); border:1.5px solid currentColor; appearance:none;
+}
+.ma-reason input[type=radio]:checked { border-width:.31rem; }
+.ma-verify label:has(input:enabled),.ma-verify label input:enabled { cursor:pointer; }
+.ma-verify>label:has(input[type=checkbox]) { align-items:flex-start; padding-block:.25rem; }
+.ma-verify>label>input[type=checkbox] { margin-top:.125rem; }
 .ma-temporary code {
   border:1px solid var(--ma-hairline);
   padding:.875rem; border-radius:.85rem; font:600 1.1rem/1.4 var(--font-mono);
   text-align:center; overflow-wrap:anywhere; user-select:all;
 }
-.ma-temporary :is(select,input,button):focus-visible,.ma-security header button:focus-visible {
+.ma-temporary :is(input,button):focus-visible,.ma-security header button:focus-visible,.ma-text-action:focus-visible {
   outline:2px solid var(--ring); outline-offset:2px;
 }
 @media (pointer:coarse) {
-  .ma-temporary :is(label,select),.ma-temporary>div button,.ma-security header button,.ma-body [role=alert] button { min-height:44px; }
+  .ma-temporary label,.ma-verify>div button,.ma-security button,.ma-body [role=alert] button { min-height:44px; }
+}
+@media (forced-colors: active) {
+  .ma-reason input[type=radio] { appearance:auto; }
+  .ma-reason label:has(:checked) { outline:2px solid Highlight; }
 }
 .ma-body .ma-apply { color:white; background:var(--kind-improved); }
 [data-theme=dark] .ma-body .ma-apply { color:var(--background); }
 .ma-end { color:var(--kind-removed); font-weight:540; }
 .ma-verify>div { flex-wrap:wrap; justify-content:flex-end; }
 .ma-verify label { min-height:2rem; }
-.ma-verify label input { accent-color:var(--kind-improved); }
-.ma-verify label input[type=checkbox] {
-  appearance:none; width:1.1rem; height:1.1rem; border-radius:.35rem;
-  border:1px solid currentColor; display:grid; place-items:center; flex:none;
-}
-.ma-temporary label input[type=checkbox]:not(:checked) { background:transparent; }
-.ma-verify label input:checked { background:var(--kind-improved); border-color:var(--kind-improved); }
-.ma-verify label input:checked::before {
-  content:''; width:.34rem; height:.58rem; border:solid var(--background);
-  border-width:0 2px 2px 0; transform:translateY(-.08rem) rotate(45deg);
-}
+/* Use the site checkbox and its single checkmark, including in contrast mode. */
+.ma-verify label input[type=checkbox]:not(:checked) { border-color:var(--ma-muted); }
 @container operation-table (max-width:54rem) {
   .ma-scopes { gap:.2rem; }
   .ma-scopes [role=radio]>span:has(>svg) { display:none; }
