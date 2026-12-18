@@ -695,8 +695,8 @@ test('双标签均可读写发生跨标签乱序竞态时以当前持久化值�
     assert.equal(inspectCommand(second.getTree(), 'en').activePm, 'bun')
     assert.equal(inspectCommand(first.getTree(), 'zh').displayedCommand, installCommand('button', 'bun'))
     assert.equal(inspectCommand(second.getTree(), 'en').displayedCommand, installCommand('dialog', 'bun'))
-    inspectCommand(first.getTree(), 'zh').copyButton.props.onClick()
-    inspectCommand(second.getTree(), 'en').copyButton.props.onClick()
+    inspectCommand(first.getTree(), 'zh').copyBtn.props.onClick()
+    inspectCommand(second.getTree(), 'en').copyBtn.props.onClick()
     assert.deepEqual(copied.slice(-2), [installCommand('button', 'bun'), installCommand('dialog', 'bun')])
 
     // 场景 2：存储可读但已被删除或写成非法值，收到旧事件也不应回填过期事件值，应回落默认 npm
