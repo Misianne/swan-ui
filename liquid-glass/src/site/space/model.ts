@@ -49,12 +49,29 @@ export class ApiIssue extends Error {
   readonly status:number
   constructor(status:number, message:string) { super(message); this.status=status }
 }
+// Capture the mounted workspace at dispatch. Signing in again, even with the
+// same account, must not let an old response act on the new workspace.
+type WorkspaceWrites={account:string;rejected:(status:401|409)=>void}
+let workspace:WorkspaceWrites|undefined
+export function watchWorkspaceWrites(account:string,rejected:WorkspaceWrites['rejected']){
+  const session={account,rejected}
+  workspace=session
+  return ()=>{if(workspace===session)workspace=undefined}
+}
 export async function api<T>(url:string,body?:unknown,account?:string,signal?:AbortSignal):Promise<T> {
+  const session=body!==undefined&&account&&account===workspace?.account&&(url==='/api/boards'||url==='/api/network')?workspace:undefined
   const response=await fetch(url,{method:body===undefined?'GET':url==='/api/desk'||url.startsWith('/api/admin/')?'PATCH':'POST',
     ...(body===undefined?{}:siteWrite),
     headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...(account&&(body!==undefined||url==='/api/market')?{'X-Swan-Account':account}:{})},
     body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',signal})
   const data=await response.json().catch(()=>null)
+  if(session){
+    if(session!==workspace||signal?.aborted)throw new DOMException('','AbortError')
+    if(response.status===401||response.status===409){
+      if(response.status===401)workspace=undefined
+      session.rejected(response.status)
+    }
+  }
   if (!response.ok||data==null) throw new ApiIssue(response.status,data?.error||String(response.status))
   return data
 }
