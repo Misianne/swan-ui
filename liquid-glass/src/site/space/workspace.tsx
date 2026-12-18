@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { clearOtherDrafts } from './lab-draft'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { Moon02Icon, Sun01Icon, Logout01Icon } from '@hugeicons/core-free-icons'
@@ -13,7 +13,7 @@ import { UI } from '../ui'
 import { SignIn } from '../sign-in'
 import { useWalkthrough } from '../walkthrough'
 import { usePublication } from '../publication'
-import { api, ApiIssue, communityName, workspaceName, type Desk } from './model'
+import { api, ApiIssue, communityName, watchWorkspaceWrites, workspaceName, type Desk } from './model'
 import { words } from './words'
 import { Avatar } from './preview'
 import { Icon } from './controls'
@@ -29,6 +29,14 @@ import { copyFor } from './lex'
 import './workspace.css'
 
 const tabs=['saved','recent','works'] as const
+const expiredNotice:Record<Locale,string>={
+  zh:'登录已失效，更改未保存。请重新登录后再试。',
+  en:'Your session expired. Your changes were not saved. Sign in again and retry.',
+  ja:'ログインの有効期限が切れたため、変更は保存されませんでした。再度ログインしてお試しください。',
+  ko:'로그인 세션이 만료되어 변경 사항이 저장되지 않았습니다. 다시 로그인한 후 시도해 주세요.',
+  tr:'Oturumunuz sona erdi. Değişiklikler kaydedilmedi. Tekrar giriş yapıp yeniden deneyin.',
+}
+const guest=(current:Desk|null|'expired'|undefined)=>current==='expired'?'expired':null
 type Tab=typeof tabs[number]
 function getRoute(){
   const hash=location.hash.slice(1)
@@ -50,7 +58,9 @@ function getRoute(){
 
 export function Workspace() {
   const [locale,setLocale]=useState<Locale>('zh')
-  const [desk,setDesk]=useState<Desk|null>()
+  const [result,setDesk]=useState<Desk|null|'expired'>()
+  const expired=result==='expired'
+  const desk=expired?null:result
   const [pending,wait]=useState(false)
   const [error,say]=useState('')
   const [login,gate]=useState(false)
@@ -68,23 +78,27 @@ export function Workspace() {
   const demo=useWalkthrough()
   const version=useRef(0)
   const reading=useRef<AbortController|null>(null)
-  const locked=useRef(false)
+  const writing=useRef<AbortController|null>(null)
   const t=words(locale)
   const home=localizedPath('/',locale)
   const link=(path:string)=>localizedPath(path,locale)
 
   const refresh=useCallback(async()=>{
-    if (locked.current) return
+    if (writing.current) return
     const n=++version.current
     reading.current?.abort()
     const request=new AbortController()
     reading.current=request
     try {
       const response=await api<Desk|{user:null}>('/api/desk?optional=1',undefined,undefined,request.signal)
-      if (n===version.current) {setDesk(response.user?response:null);say('')}
+      if (n===version.current) {
+        if(response.user){setDesk(response);gate(false)}
+        else setDesk(guest)
+        say('')
+      }
     } catch(err) {
       if (n!==version.current) return
-      if (err instanceof ApiIssue && err.status===401) { setDesk(null);say('') }
+      if (err instanceof ApiIssue && err.status===401) { setDesk(guest);say('') }
       else say(words(locale).failed)
     } finally {
       if (reading.current===request) reading.current=null
@@ -131,7 +145,7 @@ export function Workspace() {
     if(!desk)return
     const ctrl=new AbortController()
     const tick=async()=>{
-      if(document.visibilityState!=='visible'||locked.current)return
+      if(document.visibilityState!=='visible'||writing.current)return
       try{
         const version=await api<{id:string;unread:number}|{user:null}>('/api/desk?summary=1&optional=1',undefined,undefined,ctrl.signal)
         if(!ctrl.signal.aborted&&(!('id' in version)||version.id!==desk.user.id||version.unread!==desk.access.unread))void refresh()
@@ -141,21 +155,37 @@ export function Workspace() {
     return ()=>{ctrl.abort();window.clearInterval(timer)}
   },[desk,refresh])
   const account=desk?.user.id
+  const rejected=useEffectEvent((status:401|409)=>{
+    // A 409 can also mean a board revision conflict. Only a verified change
+    // of account should replace the editor and its unsaved draft.
+    if(status===409){void refresh();return}
+    ++version.current
+    reading.current?.abort()
+    // A board request may outlive navigation to Saved and overlap a desk patch.
+    if(writing.current){writing.current.abort();writing.current=null;wait(false)}
+    setPreferences(false)
+    say('')
+    setDesk(current=>current&&current!=='expired'&&current.user.id===account?'expired':current)
+  })
+  useLayoutEffect(()=>{if(account)return watchWorkspaceWrites(account,rejected)},[account])
   const patch=useCallback(async(body:Record<string,unknown>)=>{
-    if (!account||locked.current) return false
-    locked.current=true
+    if (!account||writing.current) return false
+    const request=new AbortController()
+    writing.current=request
     ++version.current
     reading.current?.abort()
     wait(true)
     try {
-      const next=await api<Desk>('/api/desk',body,account)
+      const next=await api<Desk>('/api/desk',body,account,request.signal)
+      if(request.signal.aborted)return false
       setDesk(next)
       say('')
       return true
     } catch (err) {
-      if (err instanceof ApiIssue && err.status===401) setDesk(null)
+      if(request.signal.aborted)return false
+      if (err instanceof ApiIssue && err.status===401) setDesk('expired')
       throw err
-    } finally {wait(false);locked.current=false}
+    } finally {if(writing.current===request){wait(false);writing.current=null}}
   },[account])
   useEffect(()=>{
     if(desk!==undefined)clearOtherDrafts(desk?.user.id??null)
@@ -277,9 +307,9 @@ export function Workspace() {
       <main className="ws-gate"><section>
         <div className="ws-gate-icon"><img src="/swan.svg" width="46" height="46" alt=""/></div>
         <h1 className="font-display">{make?t.newWork:area==='feedback'?location.hash==='#suggest'?c.suggest:c.feedback:workspaceName[locale]}</h1>
-        <p>{area==='feedback'?c.feedbackGate:[t.saved,t.recent,t.works].join(' · ')}</p>
+        {expired?<p role="alert">{expiredNotice[locale]}</p>:<p>{area==='feedback'?c.feedbackGate:[t.saved,t.recent,t.works].join(' · ')}</p>}
         {area==='feedback'&&<a className="sp-link" href={link('/privacy')}>{c.privacy}<Icon name="out" size={14}/></a>}
-        <GlassButton disabled={pending} material="tinted" className="uc-primary" onClick={()=>demo?void session('demo'):gate(true)}>{demo?t.demo:t.login}</GlassButton>
+        <GlassButton autoFocus={expired} disabled={pending} material="tinted" className="uc-primary" onClick={()=>demo&&!expired?void session('demo'):gate(true)}>{demo&&!expired?t.demo:t.login}</GlassButton>
         {login&&<SignIn locale={locale} onClose={()=>gate(false)} onSuccess={()=>{gate(false);void refresh()}}/>}
       </section></main>:
       <main className="ws-main" key={desk.user.id}>
