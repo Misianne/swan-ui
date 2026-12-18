@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { BAR } from './head-script'
-import { THEME_KEY } from './i18n'
+import { LOCALES, THEME_KEY } from './i18n'
 
 export type Theme = 'light' | 'dark'
 
@@ -21,20 +21,16 @@ export function useTheme(): [Theme, (t: Theme) => void] {
   return [theme, setTheme]
 }
 
-// Keep the Liquid Glass UI band and both glimm theme palettes (glimm.dev/demos/theme, MIT).
-// The switch only needs a short pull around the pressed control. The home page
-// keeps its full-length transition, with its own timing and materials.
-const TURN = {
-  // The band of that demo, not the wave the kit's other turns cross the screen with.
+// Liquid Glass UI's theme turn and both glimm palettes (glimm.dev/demos/theme, MIT).
+// The home page uses the renderer's full reach and its default ripple and ramp.
+const HOME_TURN = {
   look: 'band' as const,
-  gather: 64,
-  hold: 0.35,
-  strike: 0.35,
-  snap: 56,
-  release: 155,
-  run: 500,
-  ramp: 65,
-  rippleRun: 320,
+  gather: 620,
+  hold: 1,
+  strike: 1,
+  snap: 440,
+  release: 220,
+  run: 2700,
   tight: 28,
   curve: 0.12,
   alpha: 1.1,
@@ -44,6 +40,17 @@ const TURN = {
   tones: 0,
   soft: 1.2,
   dusk: 0.09,
+}
+const QUICK_TURN = {
+  ...HOME_TURN,
+  gather: 64,
+  hold: 0.35,
+  strike: 0.35,
+  snap: 56,
+  release: 155,
+  run: 500,
+  ramp: 65,
+  rippleRun: 320,
 }
 const PALETTE = {
   dark: { a: [0.6845, 0.4668, 0.5485], b: [0.3523, 0.3275, 0.4449], c: [0.5, 0.5, 0.5], d: [0.8777, 0.2144, 0.525] },
@@ -55,6 +62,12 @@ const sweep = () => import('@/components/liquid-glass/glass-sweep')
 const canSweep = () => !document.hidden && typeof document.startViewTransition === 'function' &&
   !window.matchMedia('(prefers-reduced-motion: reduce)').matches
 export const warmTheme = () => { if (canSweep()) void sweep().catch(() => {}) }
+
+function onHomePage() {
+  // The standalone file preview routes inside the first hash.
+  const path = location.protocol === 'file:' ? location.hash.slice(1).split(/[?#]/, 1)[0] : location.pathname
+  return path === '/' || LOCALES.some(locale => path === '/' + locale || path === '/' + locale + '/')
+}
 
 // The control still shows the old theme during the import and the initial lean.
 // Count reversals until the transition can apply them in order, before paint.
@@ -86,7 +99,13 @@ export function turnTheme(t: Theme, control: Element) {
       if (!control.isConnected || !canSweep()) return change()
       // Passing keep makes the control inert for the whole sweep.
       const { at, above, span } = sweepFrom(control, 'center')
-      const played = sweepPage({ at, above, span: Math.min(span ?? 190, 210), from: 'top', colors: null, tune: { ...TURN, palette: PALETTE[t] }, work: Promise.resolve(), change })
+      const home = onHomePage()
+      const played = sweepPage({
+        at, above, from: 'top', colors: null,
+        ...(home ? {} : { span: Math.min(span ?? 190, 210) }),
+        tune: { ...(home ? HOME_TURN : QUICK_TURN), palette: PALETTE[t] },
+        work: Promise.resolve(), change,
+      })
       if (!played) return change()
       // While the old page is frozen, hit testing can return <html> until
       // the transition's change callback runs. Only recover this toggle.
