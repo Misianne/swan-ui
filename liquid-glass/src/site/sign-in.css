@@ -82,6 +82,19 @@
   font-size: var(--text-ui);
 }
 
+.swan-sign-in-result, .swan-temporary-deadline {
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+.swan-sign-in-result {
+  margin: -.375rem 0 1rem;
+  color: var(--kind-new);
+}
+.swan-sign-in-result[role=alert] { color: var(--destructive) }
+.swan-temporary-deadline { margin-top: -.625rem; color: var(--muted-foreground) }
+.swan-temporary-deadline time { font-variant-numeric: tabular-nums; white-space: nowrap }
+.swan-temporary .swan-auth-link { align-self: center }
+
 .swan-sign-in-mode {
   display: flex;
   align-items: baseline;

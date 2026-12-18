@@ -146,11 +146,11 @@ class RequestError extends Error {
   }
 }
 
-function validateNameAndPassword(data) {
+function validateNameAndPassword(data, demoLogin=false) {
   const name = typeof data.name === 'string' ? data.name.normalize('NFKC').trim() : ''
   check(/^[\p{L}\p{N}_.@-]{2,32}$/u.test(name), '用户名需为 2 至 32 位，可用汉字、字母、数字及 _ . @ -')
   const password = data.password
-  check(typeof password === 'string' && password.trim() && [...password].length >= 8 &&
+  check(typeof password === 'string' && password.trim() && ([...password].length >= 8 || demoLogin && /^\d{6}$/.test(password)) &&
     [...password].length <= 128, '密码需为 8 至 128 个字符，且不能全为空格')
   return { name, login: name.toLowerCase(), password }
 }
@@ -269,7 +269,7 @@ function openStore(path, opsFile, rawLibrary, rawMotion, secure, cookieName, dem
   async function identify(body, signup, peer) {
     if (signup) check(ops.config().registration, '本站已暂停注册', 403)
     if (signup) platform.validateConsent(body)
-    const {name, login, password} = validateNameAndPassword(body)
+    const {name, login, password} = validateNameAndPassword(body,!signup&&demo===true)
     const clearAttempts=guard.login(peer,login,signup)
     if (signup) ops.admit(body.invitation)
     const prior = signup ? null : lookup.get(login)
@@ -291,7 +291,16 @@ function openStore(path, opsFile, rawLibrary, rawMotion, secure, cookieName, dem
       }
     } else {
       const current=lookup.get(login)
-      check(prior&&current&&current.id===prior.id&&timingSafeEqual(hash,current.password_hash),'用户名或密码不正确',401)
+      check(prior&&current&&current.id===prior.id,'用户名或密码不正确',401)
+      // The demo's six-digit value is never an ordinary login password.
+      if(password.length<8||!timingSafeEqual(hash,current.password_hash)){
+        // The admin gate cannot complete a password change. Leave both the
+        // credential and its five attempts for the member's sign-in page.
+        const challenge=body.portal!=='admin'&&platform.life.temporary.exchange(prior,password)
+        check(challenge,'用户名或密码不正确',401)
+        clearAttempts()
+        return challenge
+      }
     }
     clearAttempts()
     return lookup.get(login)
@@ -459,6 +468,7 @@ function openStore(path, opsFile, rawLibrary, rawMotion, secure, cookieName, dem
       if (path === '/api/register' || path === '/api/login') {
         const sample=demo&&path==='/api/login'&&walkthrough?.(data.preview)
         row = await identify(sample||data, path === '/api/register',peer)
+        if (row.passwordChangeRequired) return row
         check(!ops.disabled(row.id), '该账号已停用', 403)
         ops.signIn(row.id, path === '/api/register')
         session(res, hash, row)
