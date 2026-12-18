@@ -504,7 +504,36 @@ function sourceList(value, name) {
   return enabled
 }
 
-function readiness(files, dist, publicUrl, store, developmentReady) {
+// Use the HTTP build when present. The file-mode launcher is generated separately
+// and can still point to a previous Vite build after a frontend-only rebuild.
+function dashboardReader(files, dist) {
+  const entry = files.get('/dashboard')?.path ?? join(dist, 'dashboard.html')
+  return async () => {
+    const unavailable = '工作台资源尚未就绪，请稍后重试。'
+    let content
+    try {
+      content = await readFile(entry)
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      throw new RequestError(unavailable, 503)
+    }
+    const html = content.toString('utf8')
+    check(html.trim(), unavailable, 503)
+    // Only the build's own URL index may supply filesystem paths. De-duplicate
+    // the module script and its preload, and never fetch a remote dependency.
+    const assets = new Set()
+    for (const tag of html.matchAll(/<(?:script|link)\b[^>]*>/gi)) {
+      const url = /\s(?:src|href)\s*=\s*["'](?:\.\/|\/)?(assets\/[^"'?#\s]+)/i.exec(tag[0])
+      if (!url) continue
+      const asset = files.get('/' + url[1])
+      check(asset, unavailable, 503)
+      assets.add(asset.path)
+    }
+    return { content, assets }
+  }
+}
+
+function readiness(files, dashboard, publicUrl, store, developmentReady) {
   const required = ['/', '/components', '/sites', '/inspiration', '/docs/ai', '/admin', '/community', '/privacy', '/copyright',
     '/r/button.json', '/llms.txt', '/sitemap.xml', '/robots.txt']
   // The film is optional. A release that includes it must include the poster and all captions.
@@ -518,7 +547,8 @@ function readiness(files, dist, publicUrl, store, developmentReady) {
       if (developmentReady) return (await developmentReady()) === true
       const assets = required.map(route => files.get(route)?.path)
       if (assets.some(path => !path)) return false
-      const info = await Promise.all([...assets, join(dist,'dashboard.html')].map(file => stat(file)))
+      const workspace = await dashboard()
+      const info = await Promise.all([...assets, ...workspace.assets].map(file => stat(file)))
       if (info.some(entry => !entry.isFile() || !entry.size)) return false
       if (!publicUrl) return true
       const robots = await readFile(files.get('/robots.txt').path,'utf8')
@@ -585,7 +615,8 @@ export function createSwanServer({
     }
   })
   const {files, redirects} = publishedSite(site)
-  const ready = readiness(files,dist,publicUrl,store,developmentReady)
+  const dashboard = dashboardReader(files, dist)
+  const ready = readiness(files,dashboard,publicUrl,store,developmentReady)
   const status=serviceStatus({database,opsFile,ready})
   const ai = createAI({ library, motion, site, publicUrl, publicSources, publication:store.publishing })
   const upstream = upstreamMonitor({
@@ -936,7 +967,8 @@ export function createSwanServer({
       }
       if (pages.has(path)) {
         check(req.method === 'GET' || req.method === 'HEAD', '不支持此请求方式', 405)
-        const content = demoHTML(await readFile(join(dist, pages.get(path))))
+        const page = pages.get(path)
+        const content = demoHTML(page === 'dashboard.html' ? (await dashboard()).content : await readFile(join(dist, page)))
         applySecurityHeaders(res,{...security,html:content.toString('utf8')},{overwrite:true})
         res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Content-Length':content.length})
         res.end(req.method === 'HEAD' ? undefined : content)
