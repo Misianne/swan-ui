@@ -842,4 +842,3 @@ test('13 条待审进入第 2 页并通过唯一末项回落第 1 页时，焦�
   assert.notEqual(view.document.activeElement, card1)
   assert.equal(view.document.activeElement, card12)
 })
-

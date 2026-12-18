@@ -615,7 +615,7 @@ def scenario_main_flow(browser, origin, created_ids, report):
         site["logout"](page, ".ws-user")
         completed = True
         assert not errors, errors
-        print("PASS Scenario 1: offline -> reconnect -> reload -> go_back -> account switch")
+        print(f"PASS Scenario 1: offline -> reconnect -> reload -> account switch (forward recovery: {forward_recovery_status})")
         return work_id
     finally:
         report["main_flow"] = {
@@ -888,7 +888,7 @@ def scenario_storage_modes(browser, origin, work_id, created_ids, report, *, inj
                     )
                 return route.continue_()
 
-            page_c2.route("**/api/studio", inject_save_failure)
+            page_c2.route(origin + "/api/studio", inject_save_failure)
         c2_stage = "cloud_save"
         saved_c2 = save_draft_expect_ok(page_c2)
         created_ids.append(saved_c2["id"])
