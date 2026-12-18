@@ -3,6 +3,7 @@
 Exercises only the disposable local site started by verify-browser.py with synthetic
 accounts and synthetic drafts, and cleans up created drafts before shutdown.
 """
+import argparse
 import json
 import os
 import re
@@ -244,6 +245,9 @@ def scenario_main_flow(browser, origin, created_ids, report):
     errors = []
     page = new_isolated_page(browser, origin, errors)
     steps = []
+    browser_navigation = None
+    work_id = None
+    completed = False
     try:
         login_creator(page)
         page.locator(".ws-publish").click()
@@ -387,30 +391,77 @@ def scenario_main_flow(browser, origin, created_ids, report):
         final_back_hash = page.evaluate("location.hash")
         back_open_dialogs = page.locator("dialog[open]").count()
         back_storage = session_draft_summary(page)
+        reached_works = final_back_hash == "#works"
+        same_doc_verified = ["in_page_back_leave_dialog_and_cancel"]
+        same_doc_limitations = []
+        if history_len_before > len(nav_entries_before):
+            same_doc_limitations.append(
+                f"joint_history_longer_than_top_entries (history.length={history_len_before}, top_entries={len(nav_entries_before)})"
+            )
+        if reached_works:
+            same_doc_verified.append("history_back_reached_works")
+            assert back_storage["count"] == 1
+            assert "SYN-SEG-B2" in back_storage["keys"][0]["desc_markers"]
+            same_doc_verified.append("local_draft_retained_after_history_back")
+            if len(back_attempts) > 1:
+                same_doc_limitations.append(
+                    f"history_back_needed_{len(back_attempts)}_calls_to_leave_edit (iframe srcDoc or duplicate history entry)"
+                )
+            if not back_dialogs and back_open_dialogs == 0:
+                same_doc_limitations.append("same_document_hash_back_does_not_trigger_beforeunload_or_modal")
+        else:
+            same_doc_limitations.append(
+                f"history_back_did_not_leave_edit_after_{len(back_attempts)}_calls (final_hash={final_back_hash or 'empty'})"
+            )
+
         steps.append(("9. 浏览器返回(history.back)实测", {
             "history_length_before": history_len_before,
             "cdp_index_before": nav_before.get("currentIndex"),
             "cdp_entries_before": nav_entries_before,
             "attempts": back_attempts,
-            "reached_works": final_back_hash == "#works",
+            "reached_works": reached_works,
             "final_hash": final_back_hash,
             "native_dialogs": back_dialogs,
             "modal_dialogs": back_open_dialogs,
+            "verified": list(same_doc_verified),
+            "browser_limitations": list(same_doc_limitations),
         }, back_storage))
 
         # If we reached #works, go forward back into the editor and confirm draft recovery dialog still rescues the edit.
-        if final_back_hash == "#works":
-            assert back_storage["count"] == 1
-            assert "SYN-SEG-B2" in back_storage["keys"][0]["desc_markers"]
+        if reached_works:
             page.evaluate("history.forward()")
             expect(page).to_have_url(re.compile(rf"#edit={re.escape(work_id)}$"))
             expect(restore_dialog).to_be_visible()
             restore_dialog.get_by_role("button", name="恢复编辑", exact=True).click()
             expect(f["description"]).to_have_value(SEG_A + "\n" + SEG_B + "\n" + SEG_B2)
             expect(f["local_cache"]).to_have_attribute("data-status", "cached")
-            steps.append(("10. 浏览器前进重进并恢复草稿", read_ui_state(page), session_draft_summary(page)))
+            forward_verified = [
+                "history_forward_returned_to_edit",
+                "restore_dialog_recovered_unsaved_draft",
+            ]
+            same_doc_verified.extend(forward_verified)
+            forward_recovery_status = "verified"
+            skipped_forward_recovery = {"skipped": False, "reason": None}
+            steps.append(("10. 浏览器前进重进并恢复草稿", {
+                **read_ui_state(page),
+                "forward_recovery_status": forward_recovery_status,
+                "verified": forward_verified,
+                "browser_limitations": [],
+                "skipped_forward_recovery": skipped_forward_recovery,
+            }, session_draft_summary(page)))
         else:
-            steps.append(("10. 浏览器返回未离开编辑页(跳过前进恢复)", read_ui_state(page), session_draft_summary(page)))
+            forward_recovery_status = "skipped"
+            skipped_forward_recovery = {
+                "skipped": True,
+                "reason": f"history.back() stayed on {final_back_hash or 'empty'} after {len(back_attempts)} calls; did not reach #works",
+            }
+            steps.append(("10. 浏览器返回未离开编辑页(跳过前进恢复)", {
+                **read_ui_state(page),
+                "forward_recovery_status": forward_recovery_status,
+                "verified": [],
+                "browser_limitations": list(same_doc_limitations),
+                "skipped_forward_recovery": skipped_forward_recovery,
+            }, session_draft_summary(page)))
 
         # Also test cross-page browser back: open /components -> navigate to /dashboard?lang=zh#edit=<id> -> restore -> go_back().
         def accept_any(dialog):
@@ -445,11 +496,68 @@ def scenario_main_flow(browser, origin, created_ids, report):
         finally:
             page.remove_listener("dialog", on_cross_dialog)
         cross_storage = session_draft_summary(page)
+        cross_final_path = urlsplit(page.url).path
+        reached_components = cross_final_path == "/components"
+        beforeunload_triggered = "beforeunload" in cross_dialogs
+        draft_retained_cross = (
+            cross_storage["count"] >= 1
+            and any("SYN-SEG-B2" in k["desc_markers"] for k in cross_storage["keys"])
+        )
+        cross_verified = ["reopen_edit_and_restore_draft"]
+        cross_limitations = []
+        if reached_components:
+            cross_verified.append("cross_page_history_back_reached_components")
+            assert draft_retained_cross, "local draft lost after cross-page browser back"
+            cross_verified.append("local_draft_retained_after_cross_page_back")
+            if len(cross_back_attempts) > 1:
+                cross_limitations.append(
+                    f"cross_page_history_back_needed_{len(cross_back_attempts)}_calls_to_leave_edit (iframe srcDoc history entry)"
+                )
+        else:
+            cross_limitations.append(
+                f"cross_page_history_back_did_not_reach_components_after_{len(cross_back_attempts)}_calls (final_path={cross_final_path})"
+            )
+            if draft_retained_cross:
+                cross_verified.append("local_draft_retained_after_cross_page_back")
+        if beforeunload_triggered:
+            cross_verified.append("cross_page_back_triggered_beforeunload")
+        else:
+            cross_limitations.append("beforeunload_not_triggered_on_cross_page_back")
+
+        browser_navigation = {
+            "verified": same_doc_verified + cross_verified,
+            "browser_limitations": same_doc_limitations + cross_limitations,
+            "forward_recovery_status": forward_recovery_status,
+            "skipped_forward_recovery": skipped_forward_recovery,
+            "same_document_back": {
+                "reached_works": reached_works,
+                "attempts_used": len(back_attempts),
+                "verified": same_doc_verified,
+                "browser_limitations": same_doc_limitations,
+                "forward_recovery_status": forward_recovery_status,
+                "skipped_forward_recovery": skipped_forward_recovery,
+            },
+            "cross_page_back": {
+                "reached_components": reached_components,
+                "attempts_used": len(cross_back_attempts),
+                "beforeunload_triggered": beforeunload_triggered,
+                "verified": cross_verified,
+                "browser_limitations": cross_limitations,
+            },
+        }
         steps.append(("10b. 跨页浏览器返回(/components<-编辑页)", {
-            "url_path": urlsplit(page.url).path,
-            "beforeunload_triggered": "beforeunload" in cross_dialogs,
+            "url_path": cross_final_path,
+            "reached_components": reached_components,
+            "beforeunload_triggered": beforeunload_triggered,
             "native_dialogs": cross_dialogs,
             "attempts": cross_back_attempts,
+            "verified": cross_verified,
+            "browser_limitations": cross_limitations,
+            "forward_recovery_status": "not_applicable",
+            "skipped_forward_recovery": {
+                "skipped": False,
+                "reason": "not applicable to cross-page back probe",
+            },
         }, cross_storage))
         # Return to /dashboard?lang=zh#works to continue account switch test.
         page.on("dialog", accept_any)
@@ -505,11 +613,18 @@ def scenario_main_flow(browser, origin, created_ids, report):
 
         # Logout Account B cleanly.
         site["logout"](page, ".ws-user")
-        report["main_flow"] = {"work_id_created": True, "steps": steps, "errors": errors}
+        completed = True
         assert not errors, errors
         print("PASS Scenario 1: offline -> reconnect -> reload -> go_back -> account switch")
         return work_id
     finally:
+        report["main_flow"] = {
+            "completed": completed,
+            "work_id_created": work_id is not None,
+            "browser_navigation": browser_navigation,
+            "steps": steps,
+            "errors": errors,
+        }
         page.context.close()
 
 
@@ -521,6 +636,7 @@ def scenario_stale_conflict(browser, origin, work_id, created_ids, report):
     page_a = new_isolated_page(browser, origin, errors_a, expected_statuses=[("/api/studio", 409)])
     page_b = new_isolated_page(browser, origin, errors_b)
     conflict_log = {}
+    completed = False
     try:
         # 2A: Live save 409 conflict.
         login_creator(page_a)
@@ -621,17 +737,19 @@ def scenario_stale_conflict(browser, origin, work_id, created_ids, report):
             "explicit_reload_loaded_v4_and_cleared_cache": True,
         }
 
-        report["stale_conflict"] = {**conflict_log, "errors": errors_a + errors_b}
+        completed = True
         assert not errors_a and not errors_b, (errors_a, errors_b)
         print("PASS Scenario 2: stale revision 409 conflict & offline recovery version mismatch")
     finally:
+        report["stale_conflict"] = {**conflict_log, "completed": completed, "errors": errors_a + errors_b}
         page_a.context.close()
         page_b.context.close()
 
 
-def scenario_storage_modes(browser, origin, work_id, created_ids, report):
+def scenario_storage_modes(browser, origin, work_id, created_ids, report, *, inject_c2_save_status=None):
     """Scenario 3: Compare same-tab vs another browser context vs storage-denied modes."""
     modes = {}
+    report["storage_modes"] = modes
 
     # Mode B: Another browser / separate BrowserContext while Tab 1 holds unsaved local edit.
     err_tab1, err_ctx2 = [], []
@@ -735,6 +853,8 @@ def scenario_storage_modes(browser, origin, work_id, created_ids, report):
     errs_c2 = []
     page_c2 = new_isolated_page(browser, origin, errs_c2, init_script=STORAGE_DENY_ACCESSOR_SCRIPT)
     c2_stage = "init"
+    storage_probe = None
+    ui_c2 = None
     try:
         c2_stage = "login_creator"
         login_creator(page_c2)
@@ -757,6 +877,18 @@ def scenario_storage_modes(browser, origin, work_id, created_ids, report):
         expect(f["local_cache"]).to_have_attribute("data-status", "cacheFailed")
         expect(f["local_cache"]).to_have_text("此浏览器无法保留临时副本，请及时保存草稿。")
         ui_c2 = read_ui_state(page_c2)
+        if inject_c2_save_status is not None:
+            def inject_save_failure(route):
+                if route.request.method == "POST":
+                    return route.fulfill(
+                        status=inject_c2_save_status,
+                        content_type="application/json",
+                        headers={"x-swan-handler": "node"},
+                        body=json.dumps({"error": "synthetic_c2_save_failure"}),
+                    )
+                return route.continue_()
+
+            page_c2.route("**/api/studio", inject_save_failure)
         c2_stage = "cloud_save"
         saved_c2 = save_draft_expect_ok(page_c2)
         created_ids.append(saved_c2["id"])
@@ -764,30 +896,42 @@ def scenario_storage_modes(browser, origin, work_id, created_ids, report):
         modes["storage_accessor_SecurityError"] = {
             "stage": "completed",
             "crashed": bool(errs_c2),
-            "errors": errs_c2,
+            "errors": list(errs_c2),
             "storage_probe": storage_probe,
             "degraded_notice": ui_c2["local_status"],
             "local_attr": ui_c2["local_attr"],
             "footer_error": ui_c2["footer_error"],
             "cloud_status_before_save": ui_c2["cloud_status"],
             "cloud_save_ok": True,
+            **({"injected_save_status": inject_c2_save_status} if inject_c2_save_status is not None else {}),
         }
-        print(f"PASS Scenario 3C2 (getter SecurityError): probe={storage_probe}, notice={ui_c2['local_status']!r}, errors={errs_c2}")
+        status_label = "FAIL" if errs_c2 else "PASS"
+        print(f"{status_label} Scenario 3C2 (getter SecurityError): probe={storage_probe}, notice={ui_c2['local_status']!r}, errors={errs_c2}")
     except Exception as exc:
-        body_len = page_c2.evaluate("document.body ? document.body.innerText.trim().length : 0")
+        try:
+            body_len = page_c2.evaluate("document.body ? document.body.innerText.trim().length : 0")
+        except Exception:
+            body_len = 0
+        try:
+            ui_after = read_ui_state(page_c2)
+        except Exception:
+            ui_after = None
+        c2_errors = list(errs_c2) + [type(exc).__name__]
         modes["storage_accessor_SecurityError"] = {
             "stage": c2_stage,
             "crashed": True,
-            "errors": errs_c2 + [type(exc).__name__],
+            "errors": c2_errors,
             "body_text_len": body_len,
-            "degraded_notice": "",
+            "storage_probe": storage_probe,
+            "degraded_notice": ui_c2["local_status"] if ui_c2 else "",
+            "local_attr": ui_c2["local_attr"] if ui_c2 else None,
+            "footer_error": ui_after["footer_error"] if ui_after else "",
             "cloud_save_ok": False,
+            **({"injected_save_status": inject_c2_save_status} if inject_c2_save_status is not None else {}),
         }
-        print(f"INFO Scenario 3C2 (getter SecurityError) blocked at {c2_stage}: {type(exc).__name__}, errors={errs_c2}, body_len={body_len}")
+        print(f"FAIL Scenario 3C2 (getter SecurityError) blocked at {c2_stage}: {type(exc).__name__}, errors={c2_errors}, body_len={body_len}")
     finally:
         page_c2.context.close()
-
-    report["storage_modes"] = modes
 
 
 def resolve_chromium_executable(playwright):
@@ -806,7 +950,88 @@ def resolve_chromium_executable(playwright):
     return None
 
 
-def run(origin):
+def evaluate_failures(report, primary_error=None):
+    """Collect every failure across scenarios, storage modes, cleanup, and unexpected errors."""
+    failures = []
+    if primary_error is not None:
+        failures.append(f"unexpected_error: {type(primary_error).__name__}")
+
+    main_flow = report.get("main_flow")
+    if not isinstance(main_flow, dict):
+        failures.append("main_flow: missing result")
+    else:
+        if not main_flow.get("completed"):
+            failures.append("main_flow: did not complete")
+        if main_flow.get("errors"):
+            failures.append(f"main_flow: unexpected errors {main_flow['errors']}")
+
+    stale_conflict = report.get("stale_conflict")
+    if not isinstance(stale_conflict, dict):
+        failures.append("stale_conflict: missing result")
+    else:
+        if not stale_conflict.get("completed"):
+            failures.append("stale_conflict: did not complete")
+        if stale_conflict.get("errors"):
+            failures.append(f"stale_conflict: unexpected errors {stale_conflict['errors']}")
+
+    storage_modes = report.get("storage_modes")
+    if not isinstance(storage_modes, dict):
+        failures.append("storage_modes: missing result")
+    else:
+        sep = storage_modes.get("separate_context")
+        if not isinstance(sep, dict):
+            failures.append("storage_modes.separate_context: missing result")
+        elif sep.get("errors"):
+            failures.append(f"storage_modes.separate_context: unexpected errors {sep['errors']}")
+
+        for mode_name in ("storage_method_SecurityError", "storage_method_QuotaExceededError"):
+            mode = storage_modes.get(mode_name)
+            if not isinstance(mode, dict):
+                failures.append(f"storage_modes.{mode_name}: missing result")
+                continue
+            if mode.get("cloud_save_ok") is not True:
+                failures.append(f"storage_modes.{mode_name}: cloud_save_ok={mode.get('cloud_save_ok')!r}")
+            if mode.get("crashed"):
+                failures.append(f"storage_modes.{mode_name}: crashed=True")
+            if mode.get("errors"):
+                failures.append(f"storage_modes.{mode_name}: unexpected errors {mode['errors']}")
+
+        c2 = storage_modes.get("storage_accessor_SecurityError")
+        if not isinstance(c2, dict):
+            failures.append("storage_modes.storage_accessor_SecurityError: missing result")
+        else:
+            if c2.get("stage") != "completed":
+                failures.append(
+                    f"storage_modes.storage_accessor_SecurityError: incomplete stage={c2.get('stage')!r}"
+                )
+            if c2.get("cloud_save_ok") is not True:
+                failures.append(
+                    f"storage_modes.storage_accessor_SecurityError: cloud_save_ok={c2.get('cloud_save_ok')!r}"
+                )
+            if c2.get("crashed"):
+                failures.append("storage_modes.storage_accessor_SecurityError: crashed=True")
+            if c2.get("errors"):
+                failures.append(
+                    f"storage_modes.storage_accessor_SecurityError: unexpected errors {c2['errors']}"
+                )
+
+    cleanup = report.get("cleanup")
+    if not isinstance(cleanup, dict):
+        failures.append("cleanup: missing result")
+    else:
+        if cleanup.get("failed"):
+            failures.append(f"cleanup: exception {cleanup['failed']}")
+        if cleanup.get("removed_count") != cleanup.get("created_count"):
+            failures.append(
+                f"cleanup: removed {cleanup.get('removed_count')} != created {cleanup.get('created_count')}"
+            )
+        if cleanup.get("errors"):
+            failures.append(f"cleanup: unexpected errors {cleanup['errors']}")
+
+    return failures
+
+
+def run(origin, *, inject_c2_save_status=None):
     created_ids = []
     report = {}
     with sync_playwright() as playwright:
@@ -827,54 +1052,102 @@ def run(origin):
             try:
                 work_id = scenario_main_flow(browser, origin, created_ids, report)
                 scenario_stale_conflict(browser, origin, work_id, created_ids, report)
-                scenario_storage_modes(browser, origin, work_id, created_ids, report)
+                scenario_storage_modes(
+                    browser,
+                    origin,
+                    work_id,
+                    created_ids,
+                    report,
+                    inject_c2_save_status=inject_c2_save_status,
+                )
             except Exception as exc:
                 primary_error = exc
-                raise
+                line = [
+                    frame.lineno
+                    for frame in traceback.extract_tb(exc.__traceback__)
+                    if frame.filename == __file__
+                ]
+                report["unexpected_error"] = {
+                    "type": type(exc).__name__,
+                    "line": line[-1] if line else None,
+                }
             finally:
                 clean_errors = []
                 cleaner = new_isolated_page(browser, origin, clean_errors)
+                unique_created = len(dict.fromkeys(created_ids))
                 try:
                     removed = delete_synthetic_drafts(cleaner, created_ids)
                     if cleaner.locator(".ws-user").count():
                         site["logout"](cleaner, ".ws-user")
                     report["cleanup"] = {
-                        "created_count": len(dict.fromkeys(created_ids)),
+                        "created_count": unique_created,
                         "removed_count": removed,
                         "errors": clean_errors,
                     }
-                    print(f"PASS Cleanup: removed {removed}/{len(dict.fromkeys(created_ids))} synthetic drafts")
-                except Exception:
-                    if primary_error is None:
-                        raise
+                    if removed == unique_created and not clean_errors:
+                        print(f"PASS Cleanup: removed {removed}/{unique_created} synthetic drafts")
+                    else:
+                        print(
+                            f"FAIL Cleanup: removed {removed}/{unique_created} synthetic drafts, errors={clean_errors}"
+                        )
+                except Exception as clean_exc:
+                    report["cleanup"] = {
+                        "created_count": unique_created,
+                        "removed_count": -1,
+                        "errors": clean_errors,
+                        "failed": type(clean_exc).__name__,
+                    }
+                    print(f"FAIL Cleanup: exception {type(clean_exc).__name__}, errors={clean_errors}")
                 finally:
                     cleaner.context.close()
 
+    failures = evaluate_failures(report, primary_error)
+    report["verdict"] = {
+        "passed": not failures,
+        "failures": failures,
+    }
     sanitized = re.sub(r"sw-[0-9a-f]{20}", "<synthetic-work-id>", json.dumps(report, ensure_ascii=False, indent=2))
     print("REPORT_JSON_START")
     print(sanitized)
     print("REPORT_JSON_END")
+    return failures
 
-    # Fail only if unexpected browser errors occurred outside documented C2 getter probe.
-    c2 = report.get("storage_modes", {}).get("storage_accessor_SecurityError", {})
-    if c2.get("errors"):
-        print("NOTICE: getter-level SecurityError surfaced browser errors:", c2["errors"])
-    assert report["cleanup"]["removed_count"] == report["cleanup"]["created_count"], "cleanup mismatch"
-    assert not report["cleanup"]["errors"], report["cleanup"]["errors"]
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Verify offline draft recovery, stale conflicts, browser navigation, and storage-denied fallback."
+    )
+    parser.add_argument(
+        "--inject-c2-save-status",
+        type=int,
+        default=None,
+        metavar="STATUS",
+        help="Optional HTTP error status (400-599, e.g. 503) to inject on Scenario 3C2 POST /api/studio for failure-path verification.",
+    )
+    args = parser.parse_args(argv)
+    if args.inject_c2_save_status is not None and not (400 <= args.inject_c2_save_status <= 599):
+        parser.error("--inject-c2-save-status must be between 400 and 599")
+    return args
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O so browser assertions are enabled.")
+    args = parse_args()
     for key in ("DEBUG", "DEBUG_FILE", "PWDEBUG"):
         os.environ.pop(key, None)
     try:
         with site["fixture"]() as base:
             print("Started isolated site fixture")
-            run(base)
+            failures = run(base, inject_c2_save_status=args.inject_c2_save_status)
     except Exception as error:
         # Playwright assertion details may contain source, rendered markup or session data.
         line = [frame.lineno for frame in traceback.extract_tb(error.__traceback__) if frame.filename == __file__]
         where = f" at line {line[-1]}" if line else ""
         raise SystemExit(f"FAIL offline draft verification{where} ({type(error).__name__})") from None
+    if failures:
+        print(f"FAIL offline draft verification ({len(failures)} failure(s)):")
+        for item in failures:
+            print(f"  - {item}")
+        raise SystemExit(1)
     print("PASS offline draft verification and fixture shutdown")
