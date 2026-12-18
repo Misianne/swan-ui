@@ -9,6 +9,7 @@ import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSe
 import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { aiLabels } from './ai-labels'
 import { rawFile, readerPages, readingFile, type ReaderPage } from './ai-pages'
+import { createReaderSearchEntry, createReaderSearchQuery, matchesReaderSearch } from './ai-reader-search'
 import { labels } from './collection/labels'
 import { CodeBlock } from './code'
 import { column } from './chrome'
@@ -74,9 +75,9 @@ const Book = memo(function Book({text,locale,doc}: Props & {text:string}) {
   const current=book ? parts[chapter] ?? parts[0] : parts[0]
   const items=useMemo(()=>book ? parts : parts.slice(1),[book,parts])
   const selected=book ? current?.index : active
-  const searchText=useMemo(()=>items.map(p=>(p.title+' '+p.body).toLowerCase()),[items])
-  const term=query.trim().toLowerCase()
-  const visible=useMemo(()=>term ? items.filter((_,i)=>searchText[i].includes(term)) : items,[items,searchText,term])
+  const searchEntries=useMemo(()=>items.map(p=>createReaderSearchEntry(p.title+' '+p.body,locale)),[items,locale])
+  const term=useMemo(()=>createReaderSearchQuery(query,locale),[query,locale])
+  const visible=useMemo(()=>term ? items.filter((_,i)=>matchesReaderSearch(searchEntries[i],term)) : items,[items,searchEntries,term])
   const sections=useMemo(()=>!book && items.map(p=><section key={p.index} id={'part-'+p.index} data-index={p.index}>
     <h2>{p.title}</h2>
     <RichText text={p.body.replace(/\nSource: \/[^\n]+\s*$/,'')} locale={locale} />
