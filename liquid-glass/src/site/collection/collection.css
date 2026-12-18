@@ -12,7 +12,23 @@
   padding-inline: 16px 10px;
   border-inline-end: 1px solid var(--rail);
 }
-.sw-filter-panel { position: sticky; top: 64px; max-height: calc(100dvh - 64px); overflow-y: auto; padding-block: 38px 36px; padding-inline-end: 6px }
+.sw-filter-panel {
+  position: sticky;
+  top: 4rem;
+  max-height: calc(100dvh - 4rem);
+  overflow: hidden auto;
+  scroll-padding-block: 4px 20px;
+  padding-block: 38px 36px;
+  padding-inline-end: 6px;
+}
+/* The moving lens paints beyond both sides of its radio group. Keep that
+   extra canvas width out of the panel's scroll area. */
+.sw-filter-panel .sw-facet { overflow-x: clip }
+@media (forced-colors: none) {
+  /* Keep the native 10px drag target while narrowing the visible thumb. */
+  .sw-filter-panel::-webkit-scrollbar-thumb { border-inline-width: 4px }
+  .sw-filter-panel::-webkit-scrollbar-thumb:hover { border-inline-width: 3px 4px }
+}
 .sw-mobile-filters { display: none }
 .sw-pages { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 42px }
 .sw-pages .swan-choice, .sw-jump { font-variant-numeric: tabular-nums }
