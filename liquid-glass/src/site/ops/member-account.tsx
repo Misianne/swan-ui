@@ -71,7 +71,7 @@ export const AccountScopes = memo(function AccountScopes({counts, plan, wallet, 
   const current=filters.find(item=>item.pass===plan&&item.cash===wallet)
   return <div className="ma-scopes">
     {demo?<div className="ma-track">
-      <GlassTabs size="md" aria-label="按当前关键词、角色与账号状态快速筛选" value={current?.key??null}
+      <GlassTabs size="sm" aria-label="按当前关键词、角色与账号状态快速筛选" value={current?.key??null}
         options={filters.map(({key,icon,name,n})=>({
           value:key,icon:<HugeiconsIcon icon={icon} size={16} aria-hidden/>,
           label:<span data-scope={key}>{name} <b>{count.format(n)}</b></span>,

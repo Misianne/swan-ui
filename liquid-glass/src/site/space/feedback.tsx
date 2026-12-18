@@ -486,7 +486,6 @@ function Conversation({staff,member,locale,row,account,beginAction,reload,drafts
       const issue=e instanceof ApiIssue?e:null
       warn(locale==='zh'&&issue?issue.message:issue?.status===409?t.changed:w.failed)
       if(originEl)restoreAfterError.current=originEl
-      if(issue?.status===403&&staff)window.dispatchEvent(new Event('swan-role-check'))
     }finally{setBusy(false)}
   }
   const reply=()=>{if(note.trim())void apply(staff?'reply':'follow')}

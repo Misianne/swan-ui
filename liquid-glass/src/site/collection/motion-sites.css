@@ -215,6 +215,9 @@
   .ms-view .sw-loading .ms-loading-caption { padding-top: 9px; min-height: 70px }
   .ms-view .sw-caption > :not(:first-child) { margin-top: 0 }
 }
+@media (max-width: 640px), (pointer: coarse) {
+  .ms-series a, .ms-guide .ms-share, .ms-view .ms-reset { min-height: 36px }
+}
 @media (max-width: 370px) {
   .ms-view .sw-mobile-filters .swan-choice { padding-inline: 8px; font-size: 12px }
   .ms-view .sw-pages { gap: 6px }

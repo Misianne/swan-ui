@@ -211,7 +211,7 @@ function Home() {
                   it stops at the line of text: the light of the thumb as it succeeds reaches further, and
                   fades with the picture of the page, which goes softly over this padding (`roomOf`). */}
               <div data-sweep-keep="" className="-mx-20 -mt-12 -mb-28 box-content w-full max-w-sm rounded-[80px] px-20 pt-12 pb-28">
-                <GlassSlideToConfirm size="xl" fill={false} hint={false} pendingLabel={copy.opening} successLabel={copy.opening} onConfirm={openGallery} onConfirmError={() => flight.current?.cancel()}>
+                <GlassSlideToConfirm size="xl" fill={false} pendingLabel={copy.opening} successLabel={copy.opening} onConfirm={openGallery} onConfirmError={() => flight.current?.cancel()}>
                   {copy.slide}
                 </GlassSlideToConfirm>
               </div>

@@ -14,7 +14,7 @@ export const exactActive = { exact: true } as const
 
 /** Links to a docs page; the introduction lives at /docs itself. Other props (ref, handlers)
  * reach the <a>, so it works inside shadcn's `asChild` slots. */
-export function DocLink({ page, locale, children, ...rest }: { page: DocPage; locale: Locale } & Omit<ComponentPropsWithRef<'a'>, 'href'>) {
+export function DocLink({ page, locale, children, ...rest }: { page: DocPage; locale: Locale; reloadDocument?: boolean } & Omit<ComponentPropsWithRef<'a'>, 'href'>) {
   const p = { locale: localeParam(locale) }
   return page.slug === 'introduction' ? (
     <Link to="/{-$locale}/docs" params={p} activeOptions={exactActive} {...rest}>

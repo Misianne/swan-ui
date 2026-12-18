@@ -42,6 +42,22 @@
 .pc-tabs [role=radiogroup] {max-width: 100%}
 .pc-tabs .pc-count {font-size: 12px; font-weight: 470; margin-inline-start: 2px}
 .pc-toolbar {gap: 14px; padding-bottom: 16px}
+.pc-head-end {display: inline-flex; align-items: center; flex-wrap: wrap; gap: 10px 12px}
+.pc-readonly, .pc-readonly-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--ops-border, var(--rail));
+  border-radius: 999px;
+  background: var(--ops-surface, var(--surface));
+  color: var(--ops-muted, var(--muted-foreground));
+  font-size: 12px;
+  line-height: 1.45;
+}
+.pc-readonly-note {align-self: flex-start; border-radius: 12px}
+.pc-readonly svg, .pc-readonly-note svg {flex: none}
+.pc-readonly-tag {color: var(--ops-muted, var(--muted-foreground)); font-size: 12px; line-height: 1.4; white-space: nowrap}
 
 .pc-orders {display: grid; grid-template-columns: minmax(0,1fr) auto auto auto; column-gap: clamp(18px,3cqi,38px)}
 .pc-orders > section, .pc-card, .pc-ledger > section, .pc-anomalies > section, .pc-statement, .pc-anomalies {
@@ -54,7 +70,7 @@
   min-width: 0;
 }
 .pc-orders > section {grid-column: 1/-1; grid-template-columns: subgrid}
-.pc-orders .pc-state, .pc-orders button {justify-self: end}
+.pc-orders .pc-state, .pc-orders button, .pc-orders .pc-readonly-tag {justify-self: end}
 .pc-orders strong, .pc-ledger strong {font-size: 15px; font-weight: 610; text-align: end}
 .pc-orders strong span {font-size: 12px; color: var(--muted-foreground); font-weight: 440; margin-inline-end: 4px}
 .pc-facts {display: flex; flex-wrap: wrap; gap: 2px 14px}
@@ -132,8 +148,8 @@
   .pc-orders > section {grid-template-columns: minmax(0,1fr) auto; gap: 10px}
   .pc-orders > section > div {grid-column: 1 / -1}
   .pc-orders strong {grid-area: 2 / 1; text-align: start}
-  .pc-orders > section:has(button) .pc-state {grid-area: 3 / 1; justify-self: start}
-  .pc-orders button {grid-area: 2 / 2 / span 2}
+  .pc-orders > section:has(:is(button,.pc-readonly-tag)) .pc-state {grid-area: 3 / 1; justify-self: start}
+  .pc-orders :is(button,.pc-readonly-tag) {grid-area: 2 / 2 / span 2}
   .pc-statement {grid-template-columns: minmax(0,1fr)}
   .pc-stats {grid-column: 1 / -1; max-width: none}
   .pc-card footer {grid-column: 1 / -1; justify-content: start}

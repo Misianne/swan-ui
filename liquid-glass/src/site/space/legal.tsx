@@ -1,6 +1,5 @@
 import { dashboardPath,localizedPath,type Locale,brand } from '../i18n'
 import { column } from '../chrome'
-import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from '@/components/liquid-glass'
 import { privateMode, usePrivacy } from '../activity'
 import { copyFor } from './lex'
 import { useData } from './model'
@@ -107,16 +106,17 @@ export function PolicyPage({locale,section}:{locale:Locale;section:Section}){
       <h1>{title}</h1><p>{lead}</p>
       {lines.map((line,i)=>i%2===0?<h2 key={i}>{line}</h2>:<p key={i}>{line}</p>)}
       {section==='privacy'&&data&&(privateMode()?<p role="status">{t.statsBlocked}</p>:
-        <GlassButton size="sm" onClick={toggle}>{off?t.statsOn:t.statsOff}</GlassButton>)}
+        <button type="button" className="sp-legal-toggle" onClick={toggle}>{off?t.statsOn:t.statsOff}</button>)}
       {section==='copyright'&&<a href="https://github.com/bilalgursen/liquid-glass" target="_blank" rel="noreferrer">Liquid Glass UI · GitHub ↗</a>}
       <footer>
         {data?.operator&&<b>{data.operator}</b>}
         {data?.contact?<a href={'mailto:'+data.contact}>{data.contact}</a>:<span>{operatorMissing[locale]}</span>}
-        {section==='privacy'?<GlassButtonGroup aria-label={t.privacy} className="sp-legal-actions bg-surface text-foreground">
-          <GlassButtonGroupItem asChild><a href={dashboardPath(locale,'rights-privacy')}>{t.privacyCase} →</a></GlassButtonGroupItem>
-          <GlassButtonGroupSeparator/>
-          <GlassButtonGroupItem asChild><a href={dashboardPath(locale,'security')}>{t.security} →</a></GlassButtonGroupItem>
-        </GlassButtonGroup>:<GlassButton asChild size="sm"><a href={dashboardPath(locale,'rights')}>{t.requests} →</a></GlassButton>}
+        <div className="sp-legal-actions" role="group" aria-label={title}>
+          {section==='privacy'?<>
+            <a href={dashboardPath(locale,'rights-privacy')}>{t.privacyCase} <span aria-hidden>↗</span></a>
+            <a href={dashboardPath(locale,'security')}>{t.security} <span aria-hidden>↗</span></a>
+          </>:<a href={dashboardPath(locale,'rights')}>{t.requests} <span aria-hidden>↗</span></a>}
+        </div>
       </footer>
     </article>
   </main>

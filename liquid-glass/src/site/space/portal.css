@@ -31,6 +31,11 @@
 .sp-side a[data-divider]{margin-top:18px;position:relative}
 .sp-side a[data-divider]::before{content:'';position:absolute;inset:-11px 12px auto;height:1px;background:var(--rail)}
 .sp-side a span{margin-left:auto;font-size:var(--text-caption);font-weight:600;font-variant-numeric:tabular-nums;color:var(--kind-improved)}
+@media(pointer:fine){
+  .sp-side a{min-height:32px;padding:5px 10px;gap:9px}
+  .sp-side a[data-divider]{margin-top:12px}
+  .sp-side a[data-divider]::before{inset-block-start:-8px}
+}
 .sp-link,.sp-public .sp-author-text>a,.sp-upload label{color:var(--sp-blue);font-weight:540;font-size:13px;display:inline-flex;align-items:center;gap:5px;cursor:pointer}
 .sp-link:enabled:hover,a.sp-link:hover,.sp-public .sp-author-text>a:hover{text-decoration:underline;text-underline-offset:3px}
 .sp-panel,.sp-box,.sp-purchase,.sp-author{background:var(--sp-card);border:1px solid var(--rail);border-radius:var(--sp-round);box-shadow:0 2px 4px #14225603;min-width:0}

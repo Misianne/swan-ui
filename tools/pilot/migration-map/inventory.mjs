@@ -53,7 +53,7 @@ export const routes = [
   route('session', '/api/login', 'POST', [web('sign-in.tsx'), admin('admin')]),
   route('session', '/api/register', 'POST', web('sign-in.tsx')),
   route('session', '/api/logout', 'POST', [web('space/workspace.tsx'), admin('admin')]),
-  route('session', '/api/me', 'GET', [web('account.tsx'), admin('admin')]),
+  route('session', '/api/me', 'GET', [web('account.tsx'), call('admin', 'liquid-glass/src/site/ops/session-state.ts')]),
   route('session', '/api/admin/invitations', 'GET PATCH', admin('invitations'), 'issue revoke'),
   route('session', '/api/admin/users', 'GET PATCH', admin('tables', "'users'")),
   route('session', '/api/admin/roles', 'GET PATCH', admin('roles')),
