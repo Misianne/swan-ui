@@ -109,7 +109,7 @@ def redacted_screenshot(page, destination: Path):
     sensitive = page.locator(
         'input, textarea, [contenteditable], [role="status"], .sp-direct, .sp-row p, '
         '.sc-keys code, .sc-issued, .sp-token, .ws-me, .ws-user, .ops-profile-name, '
-        '.pb-note-field, .cpg-overview'
+        '.pb-note-field, .cpg-overview, .swan-recover-recipient'
     )
     page.screenshot(path=str(destination), animations="disabled", mask=[sensitive], mask_color="#1f2937")
 
@@ -260,6 +260,22 @@ def register_synthetic_user(page, username: str, password: str):
     assert resp.value.status == 200, f"register failed with status {resp.value.status}"
     expect(page).to_have_url(re.compile(r"/dashboard"))
     expect(page.locator(".ws-me h1")).to_be_visible()
+
+
+def enter_reset_code_step(page, dialog, email: str):
+    """Replay tests need the consumed code to stay consumed. Stub only delivery,
+    leaving the actual reset and its rejection to the isolated fixture."""
+    expect(dialog.locator('input[name="code"]')).to_have_count(0)
+    dialog.locator('input[type="email"]').fill(email)
+
+    def delivery(route):
+        assert route.request.method == "POST"
+        assert route.request.post_data_json == {"action": "request", "address": email}
+        route.fulfill(json={"ok": True, "expires": 600, "resend": 60})
+
+    page.route("**/api/reset", delivery, times=1)
+    dialog.get_by_role("button", name="获取验证码", exact=True).click()
+    expect(dialog.locator('input[name="code"]')).to_be_focused()
 
 
 def login_via_dialog(page, username: str, password: str, expect_ok: bool = True):
@@ -678,7 +694,7 @@ def run_verification(origin: str, shots_dir: Path | None):
         expect(dialog_b.locator("form.sp-recover")).to_be_visible()
         dialog_b.locator('input[type="email"]').fill(email)
         with page_b.expect_response(lambda r: urlsplit(r.url).path == "/api/reset" and r.request.method == "POST") as req_r:
-            dialog_b.get_by_role("button", name="发送验证码", exact=True).click()
+            dialog_b.get_by_role("button", name="获取验证码", exact=True).click()
         assert req_r.value.status == 200, f"reset request failed: {req_r.value.status}"
         status_b = dialog_b.locator('form.sp-recover [role="status"]')
         expect(status_b).to_be_visible()
@@ -730,8 +746,7 @@ def run_verification(origin: str, shots_dir: Path | None):
         expect(dialog_b.locator('input[name="username"]')).to_be_visible()
         dialog_b.get_by_role("button", name="忘记密码？", exact=True).click()
         expect(dialog_b.locator('[role="status"]')).to_have_count(0)  # No stale success banner!
-        dialog_b.get_by_role("button", name="已有邮箱验证码", exact=True).click()
-        dialog_b.locator('input[type="email"]').fill(email)
+        enter_reset_code_step(page_b, dialog_b, email)
         dialog_b.locator('input[name="code"]').fill(mail_code)
         dialog_b.locator('input[name="password"]').fill(pw_dup_mail)
         with page_b.expect_response(lambda r: urlsplit(r.url).path == "/api/reset" and r.request.method == "POST") as dup_mail_r:
@@ -794,8 +809,7 @@ def run_verification(origin: str, shots_dir: Path | None):
 
         # (b) Trigger error in email recovery -> switch to offline recovery -> verify no residue.
         dialog_d.get_by_role("button", name="忘记密码？", exact=True).click()
-        dialog_d.get_by_role("button", name="已有邮箱验证码", exact=True).click()
-        dialog_d.locator('input[type="email"]').fill(email)
+        enter_reset_code_step(page_d, dialog_d, email)
         dialog_d.locator('input[name="code"]').fill("000000")
         dialog_d.locator('input[name="password"]').fill(pw3)
         with page_d.expect_response(lambda r: urlsplit(r.url).path == "/api/reset") as bad_code_r:

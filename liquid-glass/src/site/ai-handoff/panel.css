@@ -1,5 +1,5 @@
 .ah-panel {
-  --ah-row:35px;
+  --ah-row:32px;
   --ah-hover:color-mix(in srgb,var(--foreground) 6%,transparent);
   z-index:1000;
   width:min(304px,calc(100vw - 24px));
@@ -28,7 +28,7 @@
   box-shadow:0 0 0 100vmax rgb(8 9 10 / .22),var(--sn-pop);
 }
 .ah-panel[data-sheet] .ah-scroll { padding-bottom:max(6px,env(safe-area-inset-bottom)) }
-.ah-panel :where(button:not([data-glass-host],.ah-actions *),a) {
+.ah-panel :where(button,a) {
   cursor:pointer;
   touch-action:manipulation;
   border-radius:10px;
@@ -83,32 +83,13 @@
   text-align:start;
   overflow-wrap:anywhere;
 }
-.ah-panel .ah-option > svg:first-child { color:var(--muted-foreground); margin-inline:1px }
+.ah-panel .ah-option > svg:first-child { width:19px; height:19px; color:var(--muted-foreground) }
+.ah-panel .ah-option[data-saved] > svg:first-child { color:var(--kind-new) }
 .ah-panel .ah-option[aria-pressed=true] { color:var(--kind-improved); background:var(--muted) }
 .ah-panel .ah-filename bdi { flex:1; min-width:0; overflow-wrap:anywhere; font:12px/1.55 var(--font-mono) }
-.ah-panel .ah-actions { display:flex; width:100%; margin-block:3px }
-.ah-panel .ah-actions > button { min-height:calc(var(--ah-row) - 4px) }
-.ah-panel .ah-actions > .ah-option { flex:1; min-width:0; justify-content:flex-start; gap:8px }
-/* The commands that sit together share one stacked body. Each row keeps its word:
-   a finger gets no hover hint, and five languages run long. */
-.ah-panel .ah-commands { flex-direction:column; align-items:stretch }
-.ah-panel .ah-commands > button {
-  justify-content:flex-start;
-  gap:10px;
-  width:100%;
-  min-width:0;
-  height:auto;
-  padding-inline:10px;
-  border-radius:12px;
-  text-align:start;
-  white-space:normal;
-  overflow-wrap:anywhere;
-}
-/* GlassSwap wraps the icon in a span when the save action changes to a check. */
-.ah-panel .ah-commands > button svg:first-child { color:var(--muted-foreground); margin-inline:1px }
-.ah-panel .ah-commands > button[data-saved] svg:first-child { color:var(--kind-new) }
-.ah-panel .ah-actions [data-glass-in] { min-width:0 }
-.ah-panel .ah-actions bdi { font:500 12px/1.5 var(--font-mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ah-panel .ah-actions { display:flex }
+.ah-panel .ah-actions > .ah-option { flex:1; min-width:0 }
+.ah-panel .ah-actions bdi { font:500 13px/1.5 var(--font-mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .ah-panel .ah-icon {
   gap:2px;
   min-width:var(--ah-row);
@@ -118,10 +99,8 @@
   font-variant-numeric:tabular-nums;
 }
 .ah-panel .ah-divider {
-  margin:5px 6px 2px;
-  padding:9px 4px 3px;
+  padding:10px 10px 4px;
   color:var(--muted-foreground);
-  border-top:1px solid var(--border);
   font-size:12px;
   letter-spacing:0;
 }
@@ -176,10 +155,10 @@
   white-space:pre-wrap;
   overflow-wrap:anywhere;
 }
-.ah-panel button:not([data-glass-host],.ah-actions *):focus-visible { background:var(--ah-hover) }
-.ah-panel button:not(:disabled,[data-glass-host],.ah-actions *):active { background:var(--border) }
+.ah-panel button:focus-visible { background:var(--ah-hover) }
+.ah-panel button:enabled:active { background:var(--border) }
 @media (hover:hover) {
-  .ah-panel button:not(:disabled,[data-glass-host],.ah-actions *):hover { background:var(--ah-hover); color:var(--foreground) }
+  .ah-panel button:enabled:hover { background:var(--ah-hover); color:var(--foreground) }
   .ah-panel .ah-head button:has(.sn-kbd) { width:38px }
   .ah-panel .ah-head button:has(.sn-kbd):not(:hover,:focus-visible) .sn-kbd { display:inline-flex }
   .ah-panel .ah-head button:has(.sn-kbd):not(:hover,:focus-visible) svg { display:none }
@@ -192,13 +171,9 @@
   .ah-panel .ah-scroll { scroll-padding-top:52px }
   .ah-panel textarea { font-size:16px }
 }
-@media (max-height:650px) and (pointer:fine) {
-  .ah-panel { --ah-row:33px }
-}
 @media (prefers-reduced-motion:no-preference) {
   .ah-panel[data-state=open] { animation:ah-in .17s var(--sn-ease) }
-  .ah-panel button:not([data-glass-host],.ah-actions *) { transition:background-color .15s,color .15s,transform .16s var(--sn-ease) }
-  .ah-panel button:not(:disabled,[data-glass-host],.ah-actions *):active { transform:scale(.98) }
+  .ah-panel button { transition:background-color .15s,color .15s }
   .ah-panel .ah-tool > svg:last-child { transition:opacity .16s }
 }
 @keyframes ah-in { from { transform:scale(.98); opacity:0 } }
