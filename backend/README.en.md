@@ -51,6 +51,9 @@ The [current Node server](../prototype/server.mjs) still owns the site, with SQL
 | [Authors and inbox](../docs/backend/social-handoff.en.md) · `node tools/pilot/postgres/social-check.mjs` | Profile, follow and message visibility |
 | [Creator revisions](../docs/backend/studio-handoff.en.md) · `node tools/pilot/postgres/studio-check.mjs` | Nested source files, history, remix, submission and withdrawal |
 | [Generation jobs](../docs/backend/generation-handoff.en.md) · `node tools/pilot/postgres/generation-check.mjs` | Simulated authorization, cancellation, timeout and retry without external providers |
+| [Preview isolation](../docs/backend/preview-gate.en.md) · `node tools/pilot/preview-gate/run.mjs` | Local two-origin browser, queue and compiler checks. A managed preview origin still needs independent verification. |
+| [Operations writes](../docs/backend/ops-gate.en.md) · `node tools/pilot/ops-gate/postgres.mjs` | Roles, concurrent claims, revocation, auditing and rollback |
+| [Runtime and rollback](../docs/backend/runtime-gate.en.md) · `node tools/pilot/runtime-gate/cleanup.mjs` | Fixture cleanup and restart idempotency. The site rehearsal also checks traffic rollback. |
 | [Account changes](../docs/backend/member-handoff.en.md) · `node tools/pilot/postgres/member-check.mjs` | Simulated delivery, password change and reset, deletion and cancellation |
 | [Recovery drill](../docs/backend/recovery-drill.en.md) · `node tools/pilot/postgres/recovery-drill.mjs` | Check migration batches, references, task ownership and rollback of writes during reads |
 | [Member sessions](../docs/backend/session-handoff.en.md) · `node tools/pilot/postgres/session-check.mjs` | Rehearse sign-up, imported accounts, invitation races, revocation and rollback in a disposable database. The live writer stays unchanged |
