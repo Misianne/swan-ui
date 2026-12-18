@@ -574,8 +574,8 @@ test('第二次复制挂起未返回时立即清除上次提示，且切换专�
   await flushMicrotasks()
   assert.equal(view.getStatusText(), '链接已复制')
 
-  view.render({ feature: secondFeature })
-  assert.equal(view.getStatusText(), '', '切换专题后的首次渲染即应清空旧提示，不依赖 effect 后置补刷')
+  const firstFrame = view.render({ feature: secondFeature })
+  assert.equal(view.getStatusText(firstFrame), '', '切换专题后的首次渲染即应清空旧提示，不依赖 effect 后置补刷')
 
   view.unmount()
 })
