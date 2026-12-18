@@ -1,0 +1,20 @@
+{
+  "slug": "calendar-range",
+  "name": "CalendarRange",
+  "title": "日期区间日历",
+  "summary": "在月历网格中选择起止日期区间，支持悬停与聚焦预览、跨度及禁用日校验和方向键跨日导航。",
+  "category": "pickers",
+  "tags": [
+    "日历",
+    "日期",
+    "区间",
+    "选择器",
+    "无障碍",
+    "calendar",
+    "date-range",
+    "picker"
+  ],
+  "author": "Misianne",
+  "license": "MIT",
+  "entry": "index.tsx"
+}

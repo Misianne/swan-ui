@@ -1,0 +1,427 @@
+.swan-calendar-range-demo {
+  --cr-demo-bg: #edf1f6;
+  --cr-demo-panel: #ffffff;
+  --cr-demo-border: #ccd6e2;
+  --cr-demo-ink: #16212e;
+  --cr-demo-btn-bg: #f6f8fb;
+  --cr-demo-btn-hover: #e5ecf4;
+  --cr-demo-accent: #1d57d6;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: clamp(8px, 3vw, 24px);
+  background: var(--cr-demo-bg);
+  color: var(--cr-demo-ink);
+  font: 14px/1.5 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.swan-calendar-range-demo *,
+.swan-calendar-range,
+.swan-calendar-range * {
+  box-sizing: border-box;
+}
+
+.swan-calendar-range-demo .cr-demo-shell {
+  width: min(100%, 29rem);
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.swan-calendar-range-demo .cr-demo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--cr-demo-border);
+  border-radius: 18px;
+  background: var(--cr-demo-panel);
+}
+
+.swan-calendar-range-demo .cr-demo-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swan-calendar-range-demo .cr-demo-controls button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--cr-demo-border);
+  border-radius: 10px;
+  background: var(--cr-demo-btn-bg);
+  color: var(--cr-demo-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.swan-calendar-range-demo .cr-demo-controls button[aria-pressed="true"] {
+  border-color: var(--cr-demo-accent);
+  background: var(--cr-demo-accent);
+  color: #ffffff;
+}
+
+.swan-calendar-range-demo .cr-demo-controls button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.swan-calendar-range-demo .cr-demo-controls button:focus-visible {
+  outline: 2px solid var(--cr-demo-accent);
+  outline-offset: 2px;
+}
+
+.swan-calendar-range {
+  --cr-paper: #ffffff;
+  --cr-ink: #16212e;
+  --cr-muted: #506176;
+  --cr-line: #d6dfe9;
+  --cr-soft: #f3f6fa;
+  --cr-btn-hover: #e5ecf5;
+  --cr-accent: #1d57d6;
+  --cr-accent-ink: #ffffff;
+  --cr-band: #e4edff;
+  --cr-band-ink: #11327c;
+  --cr-preview: #edf3ff;
+  --cr-warn: #b42318;
+  --cr-warn-bg: #fef0ef;
+  --cr-ring: #0f3fb0;
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+  padding: clamp(12px, 4%, 22px);
+  border: 1px solid var(--cr-line);
+  border-radius: 22px;
+  background: var(--cr-paper);
+  box-shadow: 0 18px 42px -26px #12233e40;
+  color: var(--cr-ink);
+  font: 14px/1.45 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.swan-calendar-range[data-disabled="true"] {
+  opacity: 0.72;
+}
+
+.swan-calendar-range button {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.swan-calendar-range button:disabled,
+.swan-calendar-range button[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.swan-calendar-range button:focus-visible {
+  outline: 2px solid var(--cr-ring);
+  outline-offset: 2px;
+}
+
+.swan-calendar-range .cr-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--cr-line);
+}
+
+.swan-calendar-range .cr-title-wrap {
+  min-width: 0;
+}
+
+.swan-calendar-range .cr-title-wrap strong {
+  display: block;
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.swan-calendar-range .cr-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.swan-calendar-range .cr-pill {
+  padding: 4px 10px;
+  border: 1px solid var(--cr-line);
+  border-radius: 8px;
+  background: var(--cr-soft);
+  color: var(--cr-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.swan-calendar-range .cr-pill.is-filled {
+  border-color: var(--cr-accent);
+  background: var(--cr-band);
+  color: var(--cr-band-ink);
+}
+
+.swan-calendar-range .cr-arrow {
+  color: var(--cr-muted);
+  font-size: 13px;
+}
+
+.swan-calendar-range .cr-days-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--cr-accent);
+  color: var(--cr-accent-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.swan-calendar-range .cr-clear {
+  flex: none;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--cr-line);
+  border-radius: 10px;
+  background: var(--cr-soft);
+  color: var(--cr-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.swan-calendar-range .cr-clear:disabled {
+  opacity: 0.42;
+}
+
+.swan-calendar-range .cr-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.swan-calendar-range .cr-nav-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--cr-line);
+  border-radius: 12px;
+  background: var(--cr-soft);
+  color: var(--cr-ink);
+}
+
+.swan-calendar-range .cr-month-label {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.swan-calendar-range .cr-grid-scroll {
+  margin-top: 10px;
+  overflow-x: auto;
+  padding: 2px;
+}
+
+.swan-calendar-range .cr-grid {
+  min-width: 308px;
+}
+
+.swan-calendar-range .cr-weekdays,
+.swan-calendar-range .cr-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(44px, 1fr));
+}
+
+.swan-calendar-range .cr-weekday {
+  padding: 6px 0;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cr-muted);
+}
+
+.swan-calendar-range .cr-week {
+  margin-top: 4px;
+}
+
+.swan-calendar-range .cr-cell {
+  display: grid;
+}
+
+.swan-calendar-range .cr-day {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.swan-calendar-range .cr-day:focus-visible {
+  z-index: 2;
+  outline-offset: -2px;
+}
+
+.swan-calendar-range .cr-day.is-outside {
+  color: var(--cr-muted);
+  opacity: 0.65;
+}
+
+.swan-calendar-range .cr-day.is-blocked {
+  color: var(--cr-muted);
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+
+.swan-calendar-range .cr-day.is-in-range {
+  border-radius: 0;
+  background: var(--cr-band);
+  color: var(--cr-band-ink);
+}
+
+.swan-calendar-range .cr-day.is-preview {
+  border-radius: 0;
+  background: var(--cr-preview);
+  color: var(--cr-band-ink);
+}
+
+.swan-calendar-range .cr-day.is-preview.is-preview-invalid {
+  background: var(--cr-warn-bg);
+  color: var(--cr-warn);
+}
+
+.swan-calendar-range .cr-day.is-preview-start {
+  border-start-start-radius: 10px;
+  border-end-start-radius: 10px;
+}
+
+.swan-calendar-range .cr-day.is-preview-end {
+  border-start-end-radius: 10px;
+  border-end-end-radius: 10px;
+}
+
+.swan-calendar-range .cr-day.is-start,
+.swan-calendar-range .cr-day.is-end {
+  background: var(--cr-accent);
+  color: var(--cr-accent-ink);
+  font-weight: 700;
+  z-index: 1;
+}
+
+.swan-calendar-range .cr-day.is-start {
+  border-radius: 10px 0 0 10px;
+}
+
+.swan-calendar-range .cr-day.is-end {
+  border-radius: 0 10px 10px 0;
+}
+
+.swan-calendar-range .cr-day.is-single,
+.swan-calendar-range .cr-day.is-start.is-end {
+  border-radius: 10px;
+}
+
+.swan-calendar-range .cr-foot {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cr-line);
+}
+
+.swan-calendar-range .cr-status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--cr-muted);
+}
+
+.swan-calendar-range .cr-status.is-warn {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--cr-warn-bg);
+  color: var(--cr-warn);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .swan-calendar-range-demo .cr-demo-controls button:not(:disabled):not([aria-pressed="true"]):hover {
+    background: var(--cr-demo-btn-hover);
+  }
+  .swan-calendar-range .cr-clear:not(:disabled):hover,
+  .swan-calendar-range .cr-nav-btn:not(:disabled):hover {
+    background: var(--cr-btn-hover);
+  }
+  .swan-calendar-range .cr-day:not(:disabled):not([aria-disabled="true"]):not(.is-start):not(.is-end):hover {
+    background: var(--cr-btn-hover);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .swan-calendar-range button,
+  .swan-calendar-range-demo .cr-demo-controls button {
+    transition: background-color 140ms, border-color 140ms, color 140ms;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .swan-calendar-range-demo {
+    --cr-demo-bg: #0c131b;
+    --cr-demo-panel: #141f2c;
+    --cr-demo-border: #2c3c4f;
+    --cr-demo-ink: #eef4fb;
+    --cr-demo-btn-bg: #1a2838;
+    --cr-demo-btn-hover: #25384e;
+    --cr-demo-accent: #3d7bff;
+  }
+  .swan-calendar-range {
+    --cr-paper: #141f2c;
+    --cr-ink: #eef4fb;
+    --cr-muted: #9eb0c6;
+    --cr-line: #2d3e52;
+    --cr-soft: #1a2838;
+    --cr-btn-hover: #25384e;
+    --cr-accent: #3d7bff;
+    --cr-accent-ink: #ffffff;
+    --cr-band: #1b3662;
+    --cr-band-ink: #d9e7ff;
+    --cr-preview: #182d50;
+    --cr-warn: #ffb4ae;
+    --cr-warn-bg: #4b1d1b;
+    --cr-ring: #7fb0ff;
+    box-shadow: 0 20px 48px -24px #000000aa;
+  }
+}
+
+@media (forced-colors: active) {
+  .swan-calendar-range,
+  .swan-calendar-range .cr-clear,
+  .swan-calendar-range .cr-nav-btn,
+  .swan-calendar-range .cr-day {
+    border: 1px solid CanvasText;
+  }
+  .swan-calendar-range .cr-day.is-start,
+  .swan-calendar-range .cr-day.is-end {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .swan-calendar-range .cr-day.is-in-range {
+    border-color: Highlight;
+  }
+}
