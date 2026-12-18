@@ -44,12 +44,23 @@ def owner_reset(browser, origin, errors, name, folder):
         shot(admin, folder, "owner-security")
         direct.click()
         form = modal.locator("form.ma-temporary")
-        form.locator("select[name=reason]").select_option("support")
+        expect(form.locator('input[name=reason]:checked')).to_have_count(0)
+        reason = form.get_by_role("radio", name="本人申请找回", exact=True)
+        reason.focus()
+        admin.keyboard.press("ArrowRight")
+        expect(form.get_by_role("radio", name="疑似账号被盗", exact=True)).to_be_checked()
+        admin.keyboard.press("ArrowLeft")
+        expect(reason).to_be_checked()
         form.locator("input[name=identity]").check()
         form.locator("input[name=impact]").check()
+        assert form.locator('input[type=checkbox]').evaluate_all("""boxes => boxes.length === 2 &&
+            boxes.every(el => ['::before','::after'].filter(pseudo => {
+              const style = getComputedStyle(el,pseudo)
+              return !['none','normal'].includes(style.content) && style.display !== 'none'
+            }).length === 1)""")
         shot(admin, folder, "owner-confirm")
         with response_for(admin, "/api/admin/member", "PATCH") as result:
-            form.get_by_role("button", name="确认直接重置密码", exact=True).click()
+            form.get_by_role("button", name="确认重置密码", exact=True).click()
         assert result.value.status == 200
         receipt = modal.locator(".ma-temporary code")
         expect(receipt).to_be_visible()
