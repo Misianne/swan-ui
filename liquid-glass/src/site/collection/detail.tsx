@@ -16,7 +16,8 @@ import { GlassCredit } from './glass-credit'
 import { collection, sectionOf, type Entry } from './catalog'
 import { CommunityPreview } from './community-preview'
 import { communityCode } from './community-code'
-import { labels } from './labels'
+import { collectionCard, labels } from './labels'
+import { ShareHead } from '../share-head'
 import { ScenePreview } from './scene-preview'
 import { DevicePreview } from './device-preview'
 import './collection.css'
@@ -37,11 +38,6 @@ function linked(entry: Entry, hidden: ReadonlySet<string>) {
     if (entry.kind === 'community') return e.slug === entry.sample.scene
     return entry.kind === 'glass' && e.scene.related.includes(entry.slug)
   })
-}
-
-function summary(entry: Entry, locale: Locale) {
-  if (entry.kind === 'glass') return entry.doc.description[locale]
-  return (entry.kind === 'scene' ? entry.scene : entry.sample).summary[locale]
 }
 
 function Flow({ entry, locale }: { entry: Extract<Entry, { kind: 'scene' }>; locale: Locale }) {
@@ -162,11 +158,14 @@ export function Detail({ entry, locale }: Props) {
   const fromSites = useLocation({ select: location => location.state.fromSites })
   const backToSites = hydrated && fromSites && entry.kind === 'community'
   const section = sectionOf(entry)
-  const { hidden } = usePublication()
+  const { hidden, revision } = usePublication()
+  const card = collectionCard(section, locale, entry)
+  const available = !hidden.has(entry.id) && (!hydrated || revision !== undefined)
   const related = linked(entry, hidden)
   const ideas = related.filter(e => e.kind === 'scene')
   const components = related.filter(e => e.kind !== 'scene').reverse()
   return <main className={column + ' sw-detail'} data-unlisted={hidden.has(entry.id) || undefined}>
+    <ShareHead value={available ? card : collectionCard(section, locale)} locale={locale} unlisted={hidden.has(entry.id)} />
     <div className="sw-content">
       <Link className="sw-link" to={backToSites ? '/{-$locale}/sites' : section === 'components' ? '/{-$locale}/components' : '/{-$locale}/inspiration'}
         params={{ locale: localeParam(locale) }}
@@ -189,7 +188,7 @@ export function Detail({ entry, locale }: Props) {
           </div>
           {entry.kind === 'glass' ? <GlassCredit locale={locale} /> :
             <p className="sw-author">{entry.kind === 'community' ? entry.sample.author + ' · ' + entry.sample.license : t[entry.scene.platform]}</p>}
-          <p className="sw-desc">{summary(entry, locale)}</p>
+          <p className="sw-desc">{card.description}</p>
         </header>
         {entry.kind === 'scene' ? <Flow entry={entry} locale={locale} /> : <Playground entry={entry} locale={locale} />}
         <Related key={entry.id} id={entry.id} locale={locale} fallback={<>

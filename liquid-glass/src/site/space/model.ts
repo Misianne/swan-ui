@@ -78,7 +78,7 @@ export async function api<T>(url:string,body?:unknown,account?:string,signal?:Ab
 
 export function useData<T>(url:string,epoch:string|number=0) {
   const resource=typeof epoch==='string'?url+'::'+epoch:url
-  const [result,set]=useState<{key:string;data?:T;failed?:boolean}>({key:''})
+  const [result,set]=useState<{key:string;data?:T;failed?:boolean;httpStatus?:number}>({key:''})
   const [refresh,retry]=useState(0)
   const {generation}=usePublication()
   // These records can be changed from another session without changing the
@@ -103,7 +103,9 @@ export function useData<T>(url:string,epoch:string|number=0) {
     const account=url==='/api/market'&&typeof epoch==='string'?epoch:undefined
     void api<T>(url,undefined,account,ctrl.signal).then(data=>{
       if (!ctrl.signal.aborted) set({key:resource,data})
-    }).catch(()=>{if (!ctrl.signal.aborted) set({key:resource,failed:true})})
+    }).catch(error=>{
+      if (!ctrl.signal.aborted) set({key:resource,failed:true,httpStatus:error instanceof ApiIssue?error.status:undefined})
+    })
     return ()=>ctrl.abort()
   },[url,refresh,epoch,generation])
   return {...(resource===result.key?result:{}),retry:()=>retry(x=>x+1)}
