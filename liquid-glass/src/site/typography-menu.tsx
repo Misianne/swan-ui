@@ -200,12 +200,12 @@ export function TypographyPanel({ locale }: { locale: Locale }) {
       <div className="flex flex-col gap-2">
         <p className="px-3 text-caption font-medium text-muted-foreground">{t.font}</p>
         <OptionGroup label={t.font} value={font} options={fonts} onValueChange={setFont}
-          className="grid grid-cols-2 gap-1 px-2 max-[340px]:grid-cols-1" />
+          className="grid grid-cols-2 gap-1 px-2 max-[380px]:grid-cols-1" />
       </div>
       <div className="flex flex-col gap-2">
         <p className="px-3 text-caption font-medium text-muted-foreground">{t.size}</p>
         <OptionGroup label={t.size} value={size} options={sizes} onValueChange={setSize}
-          className="grid grid-cols-3 gap-1 px-2 max-[400px]:grid-cols-1" />
+          className="grid grid-cols-3 gap-1 px-2 max-[540px]:grid-cols-1" />
       </div>
     </div>
   )
