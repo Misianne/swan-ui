@@ -5,7 +5,7 @@ import {
   GlassDropdownMenuSeparator,
   GlassDropdownMenuTrigger,
 } from '@/components/liquid-glass/glass-dropdown-menu'
-import { GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group'
+import { GlassButtonGroupItem, GlassButtonGroupSeparator } from '@/components/liquid-glass/glass-button-group'
 import { LOCALES, type Locale } from './i18n'
 import { FONT_FAMILIES, FONT_SIZES, useFontFamily, useFontSize, type FontFamily } from './typography'
 import { UI } from './ui'
@@ -75,13 +75,17 @@ export function PreferenceTriggers({ locale, workspace = false }: { locale: Loca
           <GlobeIcon />
         </GlassButtonGroupItem>
       </GlassDropdownMenuTrigger>
-      {(workspace || !compact) && <GlassDropdownMenuTrigger asChild id={`${id}-type`} payload="type">
-        <GlassButtonGroupItem aria-label={typography.label} title={workspace ? undefined : typography.label}
-          data-swan-hint={workspace ? typography.label : undefined}
-          className={workspace ? button : button + ' max-[440px]:hidden!'}>
-          <TypographyIcon />
-        </GlassButtonGroupItem>
-      </GlassDropdownMenuTrigger>}
+      {(workspace || !compact) && <>
+        <GlassButtonGroupSeparator className={workspace ? 'ws-compact-hide' : 'max-[440px]:hidden!'} />
+        <GlassDropdownMenuTrigger asChild id={`${id}-type`} payload="type">
+          <GlassButtonGroupItem aria-label={typography.label} title={workspace ? undefined : typography.label}
+            data-swan-hint={workspace ? typography.label : undefined}
+            className={workspace ? button : button + ' max-[440px]:hidden!'}>
+            <TypographyIcon />
+          </GlassButtonGroupItem>
+        </GlassDropdownMenuTrigger>
+        {workspace && <GlassButtonGroupSeparator className="ws-compact-hide" />}
+      </>}
     </>
   )
 }
