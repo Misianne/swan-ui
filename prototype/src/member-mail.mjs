@@ -129,10 +129,16 @@ export function mailService(ctx,{resolve=lookup,transport=createTransport}={}) {
     const ttl=600000,id=ticket(action,address,userId)
     permit('ip:'+mac(peer).toString('hex'),50,ttl)
     permit('address:'+mac(address).toString('hex'),8,3600000)
+    const ok={ok:true,expires:600,resend:60}
+    // Reopening password recovery must allow entry of an already sent code.
+    // Use only the send cooldown, even for unknown addresses or failed delivery.
+    const cooldown=rate.get(id)
+    if(action==='reset'&&!assisted&&cooldown?.until>now){
+      return {...ok,resend:Math.ceil((cooldown.until-now)/1000)}
+    }
     const owner=ownerOf(address)
     permit(id,1,60000,owner||userId)
     if(userId)permit('member:'+userId,8,ttl)
-    const ok={ok:true,expires:600,resend:60}
     if(action==='bind')check(!owner||owner===userId,'该邮箱无法绑定。',409)
     if(action==='close')check(owner===userId,'请验证当前绑定邮箱。',409)
     // Unknown reset or cancel pairs receive the same public reply.
