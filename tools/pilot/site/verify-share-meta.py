@@ -314,9 +314,11 @@ def set_switch_published(admin_page, published: bool, cached_name: str | None = 
         admin_page.goto("/admin", wait_until="domcontentloaded")
         wait_hydrated(admin_page)
         login_btn = admin_page.get_by_role("button", name="以演示站长身份体验")
-        if login_btn.count() > 0:
+        profile_name = admin_page.locator(".ops-profile-name")
+        expect(login_btn.or_(profile_name)).to_be_visible()
+        if login_btn.is_visible():
             submit_click(admin_page, login_btn, "/api/login")
-            expect(admin_page.locator(".ops-profile-name")).to_have_text("演示站长")
+            expect(profile_name).to_have_text("演示站长")
         admin_page.locator('#ops-navigation a[href="#resources"]').click()
         expect(admin_page.get_by_role("table", name="资源", exact=True)).to_be_visible()
         search = admin_page.locator(".ops-grid-search input")
@@ -326,11 +328,13 @@ def set_switch_published(admin_page, published: bool, cached_name: str | None = 
     row = admin_page.locator("tbody tr").filter(has=admin_page.get_by_text(name, exact=True))
     action, reverse = ("上架", "下架") if published else ("下架", "上架")
     btn = row.get_by_role("button", name=action, exact=True)
-    if btn.count() > 0:
+    reverse_btn = row.get_by_role("button", name=reverse, exact=True)
+    expect(btn.or_(reverse_btn)).to_be_visible()
+    if btn.is_visible():
         btn.click()
         confirm = admin_page.get_by_role("button", name="确认" + action, exact=True)
         submit_click(admin_page, confirm, "/api/admin/resources", "PATCH")
-        expect(row.get_by_role("button", name=reverse, exact=True)).to_be_visible()
+        expect(reverse_btn).to_be_visible()
     return name
 
 
