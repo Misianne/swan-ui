@@ -101,26 +101,6 @@ async function readDetail(r: Response): Promise<Detail> {
   return data
 }
 
-function UnlistedMeta() {
-  useEffect(() => {
-    const existing = document.head.querySelector<HTMLMetaElement>('meta[name="robots"]')
-    const previous = existing?.getAttribute('content') ?? undefined
-    const robot = existing ?? document.createElement('meta')
-    if (!existing) {
-      robot.setAttribute('name', 'robots')
-      document.head.appendChild(robot)
-    }
-    robot.setAttribute('content', 'noindex, nofollow')
-    return () => {
-      if (existing) {
-        if (previous === undefined) existing.removeAttribute('content')
-        else existing.setAttribute('content', previous)
-      } else robot.remove()
-    }
-  }, [])
-  return null
-}
-
 function Feedback({ locale, error, retry }: { locale: Locale; error?: Failure; retry: () => void }) {
   const t = dictionary(locale)
   return (
@@ -471,7 +451,7 @@ export function MotionSites({ locale }: Base) {
   const t = dictionary(locale)
   return (
     <main className={column + ' sw-detail ms-view'} data-unlisted={unlisted || undefined} aria-busy={checking || undefined}>
-      {unlisted && <UnlistedMeta />}
+      {unlisted && <meta name="robots" content="noindex, nofollow" />}
       <div className="sw-content">
         <SitesReturn locale={locale} search={{ ...search, item: undefined, project: undefined }} />
         {checking && !slow ? <p className="sw-none" role="status">{t.loading}</p> :

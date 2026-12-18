@@ -23,7 +23,8 @@ import { publication } from './src/publication.mjs'
 import { openTraffic } from './src/traffic.mjs'
 import { openStudio } from './src/studio.mjs'
 import { openGeneration } from './src/generation.mjs'
-import { featureHead, profileHead, sharingHead, withCommunityLinks } from './src/community-share.mjs'
+import { collectionHead, featureHead, profileHead, projectHead, sharingHead, withCommunityLinks } from './src/community-share.mjs'
+import { byExample } from '../liquid-glass/src/site/collection/showcase/manifest.ts'
 import { createCovers } from './src/feature-cover.mjs'
 import { serviceStatus } from './src/service-status.mjs'
 import { cleanCover, limits, previewPolicy } from './src/studio-content.mjs'
@@ -915,7 +916,13 @@ export function createSwanServer({
         let content = await readFile(file.path)
         if(file.mime.startsWith('text/html'))content=demoHTML(content)
         if (found && publicWork) content = Buffer.from(sharingHead(content.toString('utf8'),publicWork,siteOrigin,path))
-        if (found && !publicWork && community?.get('author')) {
+        if (found && !publicWork && community?.get('collection')) {
+          const hub = store.publicCreator('community')
+          const id = community.get('collection')
+          if (hub.collections.some(row => row.id === id)) {
+            content = Buffer.from(collectionHead(content.toString('utf8'), hub, id, siteOrigin, path))
+          } else res.setHeader('X-Robots-Tag', 'noindex')
+        } else if (found && !publicWork && community?.get('author')) {
           try {
             const profile=store.publicCreator(community.get('author'))
             content=Buffer.from(profileHead(content.toString('utf8'),profile,community.get('album'),siteOrigin,path))
@@ -928,6 +935,13 @@ export function createSwanServer({
           if(feature&&feature.id===community.get('feature')){
             content=Buffer.from(featureHead(content.toString('utf8'),feature,siteOrigin,path))
           }else res.setHeader('X-Robots-Tag','noindex')
+        }
+        if (found && path === prefix + '/sites' && detailParams.has('project') && !detailParams.has('item')) {
+          const id = detailParams.get('project')
+          const project = byExample(id)
+          if (project && store.publishing.visible(id)) {
+            content = Buffer.from(projectHead(content.toString('utf8'), project, siteOrigin, path))
+          } else res.setHeader('X-Robots-Tag', 'noindex')
         }
         if (path === '/sitemap.xml') {
           const published=store.publishing.sitemap(content.toString('utf8'))

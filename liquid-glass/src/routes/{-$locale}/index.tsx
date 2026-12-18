@@ -7,7 +7,8 @@ import { GlassSlideToConfirm } from '@/components/liquid-glass/glass-slide-to-co
 import { CATALOG } from '@/docs/directory'
 import { FrameSection, GitHubMark, column } from '#/site/chrome'
 import { DocLink } from '#/site/links'
-import { ENTERED_KEY, GLASS_AUTHOR, GLASS_PROJECT, REPO_URL, brand, alternateLinks, localeFromParam, localeParam, shareMeta, type Locale } from '#/site/i18n'
+import { ENTERED_KEY, GLASS_AUTHOR, GLASS_PROJECT, REPO_URL, brand, localeFromParam, localeParam, type Locale } from '#/site/i18n'
+import { staticShareHead } from '#/site/share-head'
 import { UI, inspirationLabel, sitesLabel } from '#/site/ui'
 import { homeCopy } from '#/site/home-copy'
 import { words } from '#/site/space/words'
@@ -21,16 +22,13 @@ export const Route = createFileRoute('/{-$locale}/')({
   head: ({ params }) => {
     const locale = localeFromParam(params.locale) ?? 'zh'
     const t = homeCopy(locale)
+    const head = staticShareHead({ path: '/', title: brand(locale) + ' · ' + t.label, description: t.subtitle }, locale)
     return {
       meta: [
-        { title: brand(locale) + ' · ' + t.label },
-        { name: 'description', content: t.subtitle },
-        { property: 'og:title', content: brand(locale) },
-        { property: 'og:description', content: t.subtitle },
-        ...shareMeta('/', locale),
-        { 'script:ld+json': { '@context': 'https://schema.org', '@type': 'WebSite', name: brand(locale), inLanguage: locale, description: t.subtitle } },
+        ...head.meta,
+        { name: undefined, 'script:ld+json': { '@context': 'https://schema.org', '@type': 'WebSite', name: brand(locale), inLanguage: locale, description: t.subtitle } },
       ],
-      links: alternateLinks('/', locale),
+      links: head.links,
     }
   },
   component: Home,

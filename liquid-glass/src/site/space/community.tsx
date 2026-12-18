@@ -10,7 +10,9 @@ import { FeedbackLink } from './feedback-link'
 import { measure, useSearchMeasure } from '../activity'
 import { arranged, useDiscovery } from './discovery'
 import { FeatureIntro } from './feature'
-import { dashboardPath, localizedPath, type Locale, brand } from '../i18n'
+import { dashboardPath, localizedPath, type Locale } from '../i18n'
+import { usePublicShare } from '../share-head'
+import { featureSummary, profileSummary, workSummary } from '../share-summary'
 import { usePublication } from '../publication'
 import { EntryCards } from '../collection/cards'
 import { collection } from '../collection/catalog'
@@ -182,15 +184,9 @@ function Discover({locale,search}:{locale:Locale;search:Record<string,unknown>})
   const album=plain(search.album)
   const selectedAlbum=authorRequest.data?.albums.find(a=>a.id===album)
   const ordered=selectedAlbum?.items
-  const pageName=authorRequest.data?[selectedAlbum?.title,authorRequest.data.nickname].filter(Boolean).join(' · '):
-    focused?current.title:''
-  useEffect(()=>{
-    if(!pageName)return
-    const before=document.title
-    const label=pageName+' · '+brand(locale)
-    document.title=label
-    return ()=>{if(document.title===label)document.title=before}
-  },[pageName,locale])
+  usePublicShare(author && authorRequest.data?.handle === author
+    ? profileSummary(locale, authorRequest.data, album)
+    : focused ? featureSummary(locale, current) : undefined, authorRequest.httpStatus)
   const curated=useMemo(()=>arranged(curatedList.data),[curatedList.data])
   const selected=useMemo(()=>curated.filter(item=>(!focused||current.items.includes(item.id))&&(kind==='all'||item.kind===kind)&&terms.every(word=>
     [item.title,item.author,item.category,item.editorNote,item.work?.tags,item.work?.description].join(' ').toLowerCase().includes(word))),
@@ -266,7 +262,7 @@ function ReadWork({locale,id}:LocaleProp&{id:string}){
   const back=localizedPath('/community',locale)
   const fromSites=useLocation({select:l=>l.state.fromSites})
   const {enter,profile}=useAccount()
-  const {data:work,failed,retry}=useData<Work>('/api/community?item='+encodeURIComponent(id),profile?.user.id||'guest')
+  const {data:work,failed,retry,httpStatus}=useData<Work>('/api/community?item='+encodeURIComponent(id),profile?.user.id||'guest')
   const purchase=usePurchase(locale,work,retry)
   useWorkView(work)
   useEffect(()=>{
@@ -284,9 +280,7 @@ function ReadWork({locale,id}:LocaleProp&{id:string}){
   const [linkState,showLink]=useState<'copied'|'failed'>()
   const [report,show]=useState(false)
   const [received,success]=useState(false)
-  useEffect(()=>{
-    if(work)document.title=work.title+' · '+work.credit+' · '+brand(locale)
-  },[locale,work])
+  usePublicShare(work?.id === id ? workSummary(locale, work) : undefined, httpStatus)
   async function share() {
     try {
       await navigator.clipboard.writeText(new URL(back+'?item='+id,location.origin).href)
