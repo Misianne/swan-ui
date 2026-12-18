@@ -19,6 +19,7 @@ import { categories } from '../collection/classify'
 import { useLocalSearch } from '../collection/search-local'
 import { createSearchQuery } from '../collection/search'
 import { indexCreator } from '../collection/site-catalog'
+import { indexCommunitySites, matchCommunitySiteIds } from './community-site-search'
 import { SitesReturn } from '../collection/site-return'
 import { words } from './words'
 import { writing } from './writing'
@@ -194,11 +195,11 @@ function Discover({locale,search}:{locale:Locale;search:Record<string,unknown>})
   const selected=useMemo(()=>curated.filter(item=>(!focused||current.items.includes(item.id))&&(kind==='all'||item.kind===kind)&&terms.every(word=>
     [item.title,item.author,item.category,item.editorNote,item.work?.tags,item.work?.description].join(' ').toLowerCase().includes(word))),
     [curated,focused,current,kind,terms])
-  const siteMatches=useMemo(()=>{
-    if(kind!=='site'||!query.trim())return
-    const score=createSearchQuery(query)
-    return new Set((latest.data||[]).filter(w=>w.kind==='site'&&score(indexCreator(w).document)>0).map(w=>w.id))
-  },[latest.data,kind,query])
+  const siteIndex=useMemo(()=>{
+    if(hot||picks||kind!=='site')return null
+    return indexCommunitySites(latest.data,indexCreator)
+  },[hot,picks,kind,latest.data])
+  const siteMatches=useMemo(()=>matchCommunitySiteIds(siteIndex,query,createSearchQuery),[siteIndex,query])
   const list=useMemo(()=>{
     if(hot)return chart.data?.items||[]
     if(picks)return selected
