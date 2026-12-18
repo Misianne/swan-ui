@@ -27,11 +27,11 @@ Goal: As a signed-out visitor, find a component by search or filters and confirm
 - **Entry point**
   - Open the English home page `/en/` and choose **Components** in the top navigation bar (or go directly to `/en/components`).
   - Type a keyword into **Find components or flows**, or narrow results with **Filters**, categories (such as **Controls**, **Forms & input**, **Navigation**, **Overlays & feedback**, **Page sections**), source tabs (**All components** / **Creator posts**), and sort options (**Featured** / **Latest** / **Popular**). You can also try **Find by image** to match by local colour and layout (the image is never uploaded).
-  - Select any card to open `/en/components/<slug>` (for example, a button or switch detail page) and interact with the preview (**Desktop preview** / **Mobile preview** or interactive stage). You can also open **Community** (`/en/community`) to browse published creator works (`/en/community?item=<id>`).
+  - Select a built-in component card to open `/en/components/<slug>` (for example, a button or switch detail page) and interact with the preview (**Desktop preview** / **Mobile preview** or interactive stage). You can also open **Community** (`/en/community`) to browse published creator works (`/en/community?item=<id>`).
 - **Expected result**
   - Matching cards and counts update cleanly; opening a component page renders an interactive preview without blank frames or broken layout; navigating back returns you to the gallery.
 - **Where to return on failure**
-  - If you see **No results**, select **Reset filters**, **Clear filters and keep search**, or **Clear** inside the search field to restore the catalog.
+  - If you see **No results**, remove any category and other restrictions. **Clear filters and keep search** leaves the search term in place. If the results are still empty, use **Clear** in the search field or **Reset filters**. Verify that both the filters and search term are clear.
   - If paginated loading or a remote catalog source fails, select **Retry**, or return to `/en/components` (the gallery automatically falls back to the local index when needed) or `/en/`.
   - If an item shows **This resource is currently unavailable** or a 404 page, return to `/en/components` or `/en/`.
 - **Anonymous fields to record**
@@ -67,9 +67,9 @@ Goal: Build a small non-sensitive sample in the creator studio, verify its previ
   - After signing in, select **Submit work** in the top-right bar of `/dashboard` (or under `/dashboard?lang=en#works`, or on `/en/community`) to open `/dashboard?lang=en#new`.
   - Choose **Authorship** (**Original** is recommended for day-1 testing) and **Show as** (**Live HTML** or **Code & cover**).
   - You do not need to write a project from scratch: select **Try an HTML example** or **Try a React example** in the editor, or use **Import files** / **Import folder** with a tiny non-sensitive sample (remove any keys or personal data first). Check the **Preview** / **Live preview** pane; when using **Code & cover**, click **Use as cover** in the preview toolbar or **Upload cover** under **Publishing settings**.
-  - Fill in **Work details** (**Title**, **Resource type**, **Category**, **Description**) and **Publishing settings** (**Display credit** using a public alias, plus **License**), then select **Save draft** or **Save and exit** (you can also toggle **Autosave draft** at the top). If you want to test comparing revisions in **Version history**, edit the code after your first save (`v1`) and click **Save draft** a second time (`v2`).
+  - Keep **Resource type** set to **Component**. Fill in **Work details** (**Title**, **Category**, **Description**) and **Publishing settings** (**Display credit** using a public alias, plus **License**), then select **Save draft** to stay in the editor. **Save and exit** takes you back to the works list. If you want to test comparing revisions in **Version history**, edit the code after your first save (`v1`) and click **Save draft** a second time (`v2`).
 - **Expected result**
-  - The preview renders cleanly; saving updates the address to `/dashboard?lang=en#edit=<id>` and shows **Saved to workspace** with a timestamp and version number (such as `v1`).
+  - The preview renders cleanly. **Save draft** updates the address to `/dashboard?lang=en#edit=<id>` and shows **Saved to workspace** with a timestamp and version number (such as `v1`).
   - Returning to `/dashboard?lang=en#works` (**My work**) shows the work card with status **Draft**; reopening it lets you keep editing. Before comparing revisions in **Version history**, change the code and save at least one more time so 2 or more versions exist (with only a single saved version, the panel prompts **Change the code and save again to compare versions.**).
 - **Where to return on failure**
   - On a compile or runtime preview error, read the first diagnostic message and select **Jump to error** or **Retry preview**. Even if the preview is temporarily unavailable, you can still edit, select **Save draft**, or export locally via **Download project** / **Download ZIP**.
@@ -93,7 +93,7 @@ Goal: Submit your saved sample for review, verify its status transition, and con
 - **Expected result**
   - Submission returns you to `/dashboard?lang=en#works` (**My work**), where the card status changes from **Draft** to **In review**.
   - Reopening the work shows it as read-only with the notice **Withdraw this submission to edit it.**
-  - Once operations approves the work, its status changes to **Published**, **Public page** in the card menu opens `/en/community?item=<id>`, and the work appears under `/en/community` and `/en/components` (**Creator posts**).
+  - Once the component is approved, its status changes to **Published**, **Public page** in the card menu opens `/en/community?item=<id>`, and the work appears under `/en/community` and `/en/components` (**Creator posts**).
 - **Where to return on failure**
   - If a required field, cover, or rights checkbox is missing, you stay on `/dashboard?lang=en#edit=<id>` with all inputs preserved and an inline alert (**Check required fields, preview and publishing rights.** or **Use the preview as a cover or upload an image.**). You can always click **Save draft** first.
   - If you submitted by mistake or want to edit before review finishes, go to `/dashboard?lang=en#works`, open the item's menu, and choose **Withdraw** → **Confirm** to return it to draft state.
