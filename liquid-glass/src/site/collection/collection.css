@@ -191,7 +191,8 @@ html:has(#swan-device-root[data-card]), body:has(#swan-device-root[data-card]) {
 .sw-link { display: inline-flex; align-items: center; gap: 5px; color: var(--sw-quiet); font-size: 14px; font-weight: 500 }
 .sw-link:hover { color: var(--foreground) }
 .sw-content > header { margin: 25px 0 26px }
-.sw-author { margin-top: 9px; color: var(--sw-quiet); font-size: 13px }
+.sw-author { margin-top: 9px; min-width: 0; max-width: 100%; color: var(--sw-quiet); font-size: 13px; overflow-wrap: anywhere; word-break: break-word }
+.sw-author > span { min-width: 0; max-width: 100% }
 .sw-glass-credit { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; margin-top: 13px; color: var(--sw-quiet); font-size: 13px; line-height: 1.6 }
 .sw-glass-credit strong { font-weight: 550; color: var(--foreground) }
 .sw-glass-credit a { display: inline-flex; align-items: center; gap: 3px; color: var(--brand); font-weight: 500 }
