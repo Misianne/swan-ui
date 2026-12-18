@@ -18,6 +18,7 @@ function Preview({ item, locale, fit = true, tile = false }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const video = useRef<HTMLVideoElement>(null)
+  const playback = useRef<{ sync: () => void } | null>(null)
   const [visible, setVisible] = useState(!tile)
   const [hover, setHover] = useState(false)
   const [ready, setReady] = useState(false)
@@ -35,7 +36,7 @@ function Preview({ item, locale, fit = true, tile = false }: Props) {
     const card = host.current.closest('article')
     let timer = 0
     const enter = (event: Event) => {
-      if ((event as PointerEvent).pointerType === 'touch' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      if ((event as PointerEvent).pointerType === 'touch' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
       window.clearTimeout(timer)
       timer = window.setTimeout(() => setHover(true), 320)
     }
@@ -43,7 +44,9 @@ function Preview({ item, locale, fit = true, tile = false }: Props) {
       window.clearTimeout(timer)
       setHover(false)
     }
-    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(([entry]) => {
+    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+      const entry = entries.at(-1)
+      if (!entry) return
       setVisible(entry.isIntersecting)
       if (!entry.isIntersecting) leave()
     }, { rootMargin: '80px 0px' })
@@ -78,26 +81,93 @@ function Preview({ item, locale, fit = true, tile = false }: Props) {
     }
   }, [active, revision])
   const showImage = !!cover && (tile || !item.html || problem)
-  // Offscreen tiles never load video. Pause a playing thumbnail on blur or
-  // leave, and let the visitor control playback in the full-size preview.
+  const hasVideo = showImage && !!cover.video && visible
+  const wantPlay = !tile || (hover && !(item.html && ready))
+  const wantPlayRef = useRef(wantPlay)
+  useEffect(() => {
+    wantPlayRef.current = wantPlay
+    playback.current?.sync()
+  }, [wantPlay])
+  // Offscreen tiles never load video; full-size previews stay mounted so
+  // scrolling does not reload media, pausing offscreen or on blur/hide while
+  // preserving manual pause and reduced-motion preferences.
   useEffect(() => {
     const el = video.current
-    if (!el) return
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (!el || !hasVideo) return
+    const motion = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
+    let inView = true
+    let windowFocused = typeof document.hasFocus === 'function' ? document.hasFocus() : true
+    let autoPaused = false
+    let userPaused = false
+    function canPlay() {
+      return !motion?.matches && !document.hidden && windowFocused && inView && wantPlayRef.current
+    }
     function sync() {
       if (!el) return
-      if (motion.matches || document.hidden || (tile && (!hover || item.html && ready))) el.pause()
-      else void el.play().catch(() => {})
+      if (!canPlay()) {
+        autoPaused = true
+        if (!el.paused) el.pause()
+        return
+      }
+      if (!tile && userPaused) return
+      autoPaused = false
+      if (el.paused) {
+        const result = el.play()
+        if (result && typeof result.catch === 'function') void result.catch(() => {})
+      }
     }
+    function onPause() {
+      if (tile || !el || !el.paused || el.ended || autoPaused) return
+      userPaused = true
+    }
+    function onPlay() {
+      if (tile || !el || el.paused) return
+      userPaused = false
+      autoPaused = false
+    }
+    function onBlur() {
+      if (!windowFocused) return
+      windowFocused = false
+      sync()
+    }
+    function onFocus() {
+      if (windowFocused) return
+      windowFocused = true
+      sync()
+    }
+    const observer = !tile && typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver(entries => {
+          const entry = entries.at(-1)
+          if (!entry || inView === entry.isIntersecting) return
+          inView = entry.isIntersecting
+          sync()
+        })
+      : null
+    playback.current = { sync }
     sync()
-    motion.addEventListener('change', sync)
+    observer?.observe(host.current ?? el)
+    motion?.addEventListener('change', sync)
     document.addEventListener('visibilitychange', sync)
-    return () => {
-      motion.removeEventListener('change', sync)
-      document.removeEventListener('visibilitychange', sync)
-      el.pause()
+    window.addEventListener('blur', onBlur)
+    window.addEventListener('focus', onFocus)
+    if (!tile) {
+      el.addEventListener('pause', onPause)
+      el.addEventListener('play', onPlay)
     }
-  }, [tile, visible, hover, ready, item.html, showImage, cover?.url])
+    return () => {
+      playback.current = null
+      observer?.disconnect()
+      motion?.removeEventListener('change', sync)
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener('blur', onBlur)
+      window.removeEventListener('focus', onFocus)
+      if (!tile) {
+        el.removeEventListener('pause', onPause)
+        el.removeEventListener('play', onPlay)
+      }
+      if (!el.paused) el.pause()
+    }
+  }, [tile, hasVideo, cover?.url])
   const t = siteWords(locale)
   return (
     <div className="ms-viewport" ref={host} data-tile={tile || undefined} data-ready={ready || undefined}>
