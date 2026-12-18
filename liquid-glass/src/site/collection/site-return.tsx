@@ -3,12 +3,9 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowLeft02Icon } from '@hugeicons/core-free-icons'
 import { localeParam, type Locale } from '../i18n'
 import { sitesLabel } from '../ui'
+import { canSitesReturnUseHistoryBack, resolveSitesReturnTarget, type SiteHistory } from './site-return-state'
 
-export type SiteHistory = {
-  fromSites?: boolean
-  sitesSearch?: Record<string, unknown>
-  localSearch?: string
-}
+export type { SiteHistory } from './site-return-state'
 declare module '@tanstack/react-router' {
   interface HistoryState extends SiteHistory {}
 }
@@ -20,16 +17,17 @@ export function SitesReturn({ locale, search, className = 'sw-link' }: {
 }) {
   const router = useRouter()
   const state = useLocation({ select: location => location.state })
+  const target = resolveSitesReturnTarget(state, search)
   return (
     <Link
       className={className}
       to="/{-$locale}/sites"
       params={{ locale: localeParam(locale) }}
-      search={state.sitesSearch ?? search ?? {}}
-      state={{ localSearch: state.localSearch }}
+      search={target.search}
+      state={target.state}
       onClick={event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
-        if (state.fromSites && router.history.canGoBack()) {
+        if (canSitesReturnUseHistoryBack(state) && router.history.canGoBack()) {
           event.preventDefault()
           router.history.back()
         }
