@@ -2,6 +2,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState 
 import { GlassButton, GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from '@/components/liquid-glass'
 import { dashboardPath, localizedPath, type Locale } from '../i18n'
 import { useAccount } from '../account'
+import { usePublication } from '../publication'
 import { ApiIssue, api, useData, type Work } from './model'
 import { copyFor } from './lex'
 import { words } from './words'
@@ -322,26 +323,45 @@ function useCheckout({locale,account,scope,refresh,orders}:Checkout){
 
 export function usePurchase(locale:Locale,work:Work|undefined,reload:()=>void){
   const {profile,enter}=useAccount()
+  const {demo}=usePublication()
+  const canPurchase=demo===true
   const t=copyFor(locale)
-  const {create,busy,dialog}=useCheckout({account:profile?.user.id||'',scope:work?.price?work.id:'',locale,refresh:reload})
-  const intent=useRef<{owner:string;id:string;price:number}|null>(null)
+  const {create,busy,dialog}=useCheckout({account:profile?.user.id||'',scope:canPurchase&&work?.price?work.id:'',locale,refresh:reload})
+  const commerceEpoch=useRef(0)
+  const prevCanPurchase=useRef(canPurchase)
+  const intent=useRef<{owner:string;id:string;price:number;epoch:number}|null>(null)
+  if(!canPurchase&&prevCanPurchase.current){
+    commerceEpoch.current+=1
+    intent.current=null
+  }
+  prevCanPurchase.current=canPurchase
   // When a guest signs in the public detail is replaced by the member version.
   // Only resume once we know the member still needs this exact offer.
   useEffect(()=>{
+    if(!canPurchase){
+      intent.current=null
+      return
+    }
     const request=intent.current
     if(!request||!work||!profile)return
     intent.current=null
+    if(request.epoch!==commerceEpoch.current)return
     if(work.id===request.id&&request.owner===profile.user.id&&request.price===work.price&&!work.unlocked){
       create(work.id)
     }
-  },[profile,work,create])
-  if(!work?.price)return null
+  },[canPurchase,profile,work,create])
+  if(!canPurchase||!work?.price)return null
   const price=work.price
   return <>
     {!work.unlocked&&<div className="sp-purchase">
-      <Action disabled={busy} click={()=>profile?create(work.id):enter(actor=>{
-        intent.current={owner:actor.user.id,id:work.id,price}
-      })}>{t.buy} · {money(price)}</Action>
+      <Action disabled={busy} click={()=>{
+        if(profile){create(work.id);return}
+        const clickEpoch=commerceEpoch.current
+        enter(actor=>{
+          if(commerceEpoch.current!==clickEpoch)return
+          intent.current={owner:actor.user.id,id:work.id,price,epoch:clickEpoch}
+        })
+      }}>{t.buy} · {money(price)}</Action>
       <small data-swan-hint={t.previewOnly}>{t.demo}{work.included&&<> · <a className="sp-link" href={dashboardPath(locale,'wallet')}>{t.included}<Icon name="out" size={13}/></a></>}</small>
     </div>}
     {dialog}
