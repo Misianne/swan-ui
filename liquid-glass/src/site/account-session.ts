@@ -5,6 +5,8 @@ export type AccountProfile = {
 
 export type BookmarkIntent = 'save' | 'unsave'
 
+export type SessionNotice = 'expired' | 'changed'
+
 export type StatePatchAction = 'visit' | BookmarkIntent
 
 export type PendingBookmark = {
@@ -29,7 +31,7 @@ export function shouldReplayBookmark(
 export type AccountSessionHost = {
   getProfile: () => AccountProfile | null
   setProfile: (next: AccountProfile | null) => void
-  openSignIn: (onSignedIn: (signed: AccountProfile) => void) => void
+  openSignIn: (onSignedIn: (signed: AccountProfile) => void, reason: SessionNotice) => void
   patchState: (
     accountId: string,
     action: StatePatchAction,
@@ -86,7 +88,7 @@ export function createAccountSessionController(
           authGeneration.current++
           if (!shouldReplayBookmark(pending, nextSigned)) return
           void execute('bookmark', slug, nextSigned, pending.intent, false).catch(() => {})
-        })
+        }, response.status === 401 ? 'expired' : 'changed')
       }
       return
     }
