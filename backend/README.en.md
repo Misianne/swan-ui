@@ -46,6 +46,7 @@ The [current Node server](../prototype/server.mjs) still owns the site, with SQL
 
 | Command | What to verify |
 | --- | --- |
+| [Member sessions](../docs/backend/session-handoff.en.md) · `node tools/pilot/postgres/session-check.mjs` | Rehearse sign-up, imported accounts, invitation races, revocation and rollback in a disposable database. The live writer stays unchanged |
 | `node backend/tools/fixture/run.mjs` | One of three records is visible. Revoke approval between compilation and delivery. Expect a 404 and no subsequent build |
 | `node backend/tools/fixture/run.mjs --check-service` | Eight clients verify membership, order and fields for 160 pages over 10,003 synthetic entries. Withdrawal affects both list and preview |
 | `node tools/pilot/migration-map/check.mjs --path /api/account` | Inspect methods, actions, callers, ownership, side effects and rollback criteria |
