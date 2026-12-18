@@ -15,7 +15,7 @@ node --test "tools/pilot/roadmap/*.test.mjs"
 
 ## Index v1
 
-The [generator](../../../tools/pilot/roadmap/contract.mjs) uses [routes and checkRoutes()](../../../tools/pilot/roadmap/routes.mjs). The inventory currently yields `counts` of 79 API templates, 3 other entries and 146 actions counted per path. Paths, methods and actions use code unit order. Status codes use numeric order. The output uses UTF-8 and LF. The version identifies the index format.
+The [generator](../../../tools/pilot/roadmap/contract.mjs) uses [routes and checkRoutes()](../../../tools/pilot/roadmap/routes.mjs). The inventory currently yields `counts` of 79 API templates, 3 other entries and 148 actions counted per path. Paths, methods and actions use code unit order. Status codes use numeric order. The output uses UTF-8 and LF. The version identifies the index format.
 
 - `auth` preserves the access column. For admin routes, `permissions` gives each method's default from the [permission function](../../../prototype/src/ops-roles.mjs). `actionPermissions` lists only PATCH overrides. See the inventory for session, ownership, additional role checks and demo restrictions.
 - `statuses` contains only recorded codes, including some for unsupported methods. Shared errors, method-specific bodies and business conditions need separate verification. `module` uses the inventory's module name.

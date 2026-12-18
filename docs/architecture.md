@@ -31,7 +31,7 @@ flowchart TB
   F --> B["浏览器沙盒 iframe"]
 ```
 
-[前端构建](../liquid-glass/vite.config.ts)预渲染 HTML，浏览器接管交互。[Node 入口](../prototype/server.mjs)提供站点运行时服务。[接口清单](pilot/53.md)在本次核对时覆盖 **79 个 API 模板、3 个其他入口、146 个 action**。改动分发规则时可用下文命令重算。
+[前端构建](../liquid-glass/vite.config.ts)预渲染 HTML，浏览器接管交互。[Node 入口](../prototype/server.mjs)提供站点运行时服务。[接口清单](pilot/53.md)在本次核对时覆盖 **79 个 API 模板、3 个其他入口、148 个 action**。改动分发规则时可用下文命令重算。
 
 ## 按改动找入口
 

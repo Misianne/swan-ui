@@ -8,7 +8,7 @@
 
 ## 先核对范围
 
-[HTTP 索引](../../packages/contracts/http/index.v1.json) 有 79 个 API 模板，其中 22 个属于后台。另有 `/mcp` 和两类预览素材。共 82 条路径、119 个路径与方法组合、146 个按路径计数的 `body.action`。[分配表](../../tools/pilot/migration-map/inventory.mjs) 逐条列出所属域、方法、action、代表调用点，以及另计的 4 组页面入口和 20 项后台、构建与恢复任务。查询参数、[非 action 分支](../pilot/53.md)和 MCP 方法单独验收。例如 `/api/state` 按请求字段处理，`/api/rights` 还按 `kind` 提交，`/api/admin/quality` 的 batch 还要核对 `op`。
+[HTTP 索引](../../packages/contracts/http/index.v1.json) 有 79 个 API 模板，其中 22 个属于后台。另有 `/mcp` 和两类预览素材。共 82 条路径、119 个路径与方法组合、148 个按路径计数的 `body.action`。[分配表](../../tools/pilot/migration-map/inventory.mjs) 逐条列出所属域、方法、action、代表调用点，以及另计的 4 组页面入口和 20 项后台、构建与恢复任务。查询参数、[非 action 分支](../pilot/53.md)和 MCP 方法单独验收。例如 `/api/state` 按请求字段处理，`/api/rights` 还按 `kind` 提交，`/api/admin/quality` 的 batch 还要核对 `op`。
 
 在仓库根目录用 Node.js 24.16 或更新的 24.x 运行。前四条只用 Node 内置模块，读取公开代码、清单与本文，不启动服务、不打开数据库、不写文件。`--path` 按索引中的完整路径模板查询处理模块、调用点、同域任务和验收要求，`--json` 导出整个清单。最后一条按[契约说明](../../packages/contracts/http/README.md)安装锁定依赖后运行，核对 Node 分发和索引。
 
