@@ -31,6 +31,7 @@ type FocusPlan={
   stage:'submitting'|'refreshing'
   after:Results|undefined
   status:Queue
+  sourcePage:number
   removingKey:string
   candidates:string[]
   origin:HTMLElement|null
@@ -52,8 +53,6 @@ function buildFocusCandidates(items:Row[],removingKey:string,prefix:string):stri
       if(key!==removingKey)push(cardFocusId(prefix,key))
     }
   }
-  push(emptyFocusId(prefix))
-  push(failedFocusId(prefix))
   return list
 }
 
@@ -141,6 +140,7 @@ export function Review(props:Props) {
       stage:'submitting',
       after:data,
       status,
+      sourcePage:data?.page??page,
       removingKey,
       candidates:buildFocusCandidates(data?.items??[],removingKey,focusPrefix),
       origin:openerRef.current,
@@ -150,7 +150,7 @@ export function Review(props:Props) {
     }
     focusPlanRef.current=plan
     setFocusPlan(plan)
-  },[data,status,focusPrefix])
+  },[data,page,status,focusPrefix])
   const finishCommit=useCallback((succeeded:boolean)=>{
     const current=focusPlanRef.current
     if(!succeeded||!current||current.userMoved){
@@ -190,7 +190,11 @@ export function Review(props:Props) {
       clearFocusPlan()
       return
     }
-    if(!failed&&(!data||data===plan.after))return
+    if(!failed){
+      if(!data||data.page!==page)return
+      const stillPresent=data.items.some(entry=>rowKey(entry)===plan.removingKey)
+      if(stillPresent||data===plan.after)return
+    }
     const frame=requestAnimationFrame(()=>{
       const latest=focusPlanRef.current
       clearFocusPlan()
@@ -198,13 +202,20 @@ export function Review(props:Props) {
       if(typeof document==='undefined')return
       const removingCard=document.getElementById(cardContainerId(focusPrefix,latest.removingKey))
       if(!isOwnedFocus(document.activeElement,latest,removingCard))return
-      const fallbackIds=[...latest.candidates]
+      const removingFocusId=cardFocusId(focusPrefix,latest.removingKey)
+      const fallbackIds:string[]=[]
+      const push=(id:string)=>{if(id!==removingFocusId&&!fallbackIds.includes(id))fallbackIds.push(id)}
+      for(const id of latest.candidates)push(id)
       if(data?.items.length){
-        for(const entry of data.items){
-          const id=cardFocusId(focusPrefix,rowKey(entry))
-          if(!fallbackIds.includes(id))fallbackIds.push(id)
+        const fellBack=latest.sourcePage>1&&data.page<latest.sourcePage
+        const ordered=fellBack?[...data.items].reverse():data.items
+        for(const entry of ordered){
+          const key=rowKey(entry)
+          if(key!==latest.removingKey)push(cardFocusId(focusPrefix,key))
         }
       }
+      push(emptyFocusId(focusPrefix))
+      push(failedFocusId(focusPrefix))
       for(const id of fallbackIds){
         const el=document.getElementById(id) as (HTMLElement&{disabled?:boolean})|null
         if(el&&(!('isConnected' in el)||el.isConnected)&&!el.disabled){
@@ -214,7 +225,7 @@ export function Review(props:Props) {
       }
     })
     return ()=>cancelAnimationFrame(frame)
-  },[data,failed,focusPlan,status,focusPrefix,clearFocusPlan])
+  },[data,failed,focusPlan,page,status,focusPrefix,clearFocusPlan])
   return <section className="or-board">
     <div className="or-tabs">
       <GlassTabs aria-label="审核状态" size="md" value={status}

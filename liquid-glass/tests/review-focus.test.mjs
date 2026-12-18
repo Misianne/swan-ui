@@ -62,6 +62,7 @@ function fixture({ apiMode = 'resolve', canDecide = true, owner = true } = {}) {
   let itemDetails = new Map()
   let mode = apiMode
   let refreshCount = 0
+  let retryCount = 0
 
   function addMapListener(map, type, fn) {
     if (!map.has(type)) map.set(type, new Set())
@@ -99,6 +100,11 @@ function fixture({ apiMode = 'resolve', canDecide = true, owner = true } = {}) {
     },
     removeEventListener(type, fn) {
       removeMapListener(listeners.win, type, fn)
+    },
+    dispatchFocus() {
+      for (const fn of [...(listeners.win.get('focus') ?? [])]) {
+        fn({ type: 'focus' })
+      }
     },
   }
 
@@ -234,7 +240,7 @@ function fixture({ apiMode = 'resolve', canDecide = true, owner = true } = {}) {
         const id = url.split('item=')[1]
         return { data: itemDetails.get(id), failed: false, retry() {} }
       }
-      return { data: listData, failed: listFailed, retry() {} }
+      return { data: listData, failed: listFailed, retry() { retryCount++ } }
     },
     api(url, body, account) {
       const entry = { url, body, account }
@@ -281,9 +287,9 @@ function fixture({ apiMode = 'resolve', canDecide = true, owner = true } = {}) {
 
   script.runInNewContext(context)
 
-  function render(nextList = listData, { failed = listFailed } = {}) {
+  function render(nextList, { failed = listFailed } = {}) {
     for (const node of nodes) node.isConnected = false
-    listData = nextList
+    if (arguments.length > 0) listData = nextList
     listFailed = failed
     nodes = []
     pendingEffects = []
@@ -349,9 +355,11 @@ function fixture({ apiMode = 'resolve', canDecide = true, owner = true } = {}) {
     setMode(next) { mode = next },
     get nodes() { return nodes },
     document,
+    window,
     requests,
     notices,
     get refreshCount() { return refreshCount },
+    get retryCount() { return retryCount },
   }
 }
 
@@ -663,5 +671,175 @@ test('举报队列版本变更单按钮失败后恢复确认按钮焦点，成�
   view.document.activeElement = view.document.body
   view.flushFrames()
   assert.equal(view.document.activeElement, view.byId('rev-card-tk-2'))
+})
+
+test('延迟提交期间窗口重获焦先返回仍含旧稿件的列表，提交成功后仍准确移焦并排除旧卡', async () => {
+  // 场景 A：单条待审稿件延迟提交期间触发 window.focus 先返回含旧稿件的新对象，随后 PATCH 成功返回空列表 -> 聚焦 .or-empty（非 BODY）
+  const w1 = edition('w1')
+  const view = fixture({ apiMode: 'deferred' })
+  view.setDetail(w1)
+
+  const initial = makeResults([w1])
+  view.render(initial)
+
+  const card1 = view.byId('rev-card-w1')
+  assert.ok(card1)
+  view.document.activeElement = card1
+  card1.onClick({ currentTarget: card1 })
+  view.render(initial)
+
+  view.findButton('通过审核').onClick({ currentTarget: view.findButton('通过审核') })
+  view.render(initial)
+  const confirmBtn = view.findButton('确认通过审核')
+  assert.ok(confirmBtn)
+  view.document.activeElement = confirmBtn
+  confirmBtn.onClick({ currentTarget: confirmBtn })
+  view.render(initial)
+
+  // PATCH 延迟未返回期间，窗口重新获焦触发刷新并返回仍包含旧稿件 w1 的新列表对象
+  view.window.dispatchFocus()
+  assert.ok(view.retryCount >= 1)
+  const staleAfterFocus = makeResults([edition('w1')])
+  assert.notEqual(staleAfterFocus, initial)
+  view.render(staleAfterFocus)
+  view.flushFrames()
+  assert.equal(view.byType('Dialog').length, 1)
+
+  // PATCH 成功返回并关闭弹窗，此时当前列表仍是包含旧稿件的 staleAfterFocus（不能提前消费计划或把焦点落回旧卡）
+  view.requests[0].resolve({})
+  await view.flushMicrotasks()
+  view.render(staleAfterFocus)
+  assert.equal(view.byType('Dialog').length, 0)
+  view.document.activeElement = view.document.body
+  view.flushFrames()
+  assert.notEqual(view.document.activeElement, view.byId('rev-card-w1'))
+
+  // 即使提交后仍先收到一次迟到的旧快照（仍含 w1），也不应消费焦点计划
+  const lateStale = makeResults([edition('w1')])
+  view.render(lateStale)
+  view.flushFrames()
+  assert.notEqual(view.document.activeElement, view.byId('rev-card-w1'))
+
+  // 真正移除旧稿件后的空列表到达 -> 焦点准确落到 .or-empty，绝不落到 BODY
+  view.render(makeResults([]))
+  view.document.activeElement = view.document.body
+  view.flushFrames()
+
+  const empty = view.byId('rev-empty')
+  assert.ok(empty)
+  assert.equal(empty.className, 'or-empty')
+  assert.notEqual(view.document.activeElement, view.document.body)
+  assert.equal(view.document.activeElement, empty)
+
+  // 场景 B：2 条待审稿件，提交第 1 条期间 window.focus 返回仍含第 1 条的新列表，随后刷新仅剩第 2 条 -> 排除旧卡落到第 2 条
+  const a1 = edition('a1')
+  const a2 = edition('a2')
+  const viewB = fixture({ apiMode: 'deferred' })
+  viewB.setDetail(a1)
+
+  const initialTwo = makeResults([a1, a2])
+  viewB.render(initialTwo)
+
+  const cardA1 = viewB.byId('rev-card-a1')
+  viewB.document.activeElement = cardA1
+  cardA1.onClick({ currentTarget: cardA1 })
+  viewB.render(initialTwo)
+
+  viewB.findButton('通过审核').onClick({ currentTarget: viewB.findButton('通过审核') })
+  viewB.render(initialTwo)
+  const confirmB = viewB.findButton('确认通过审核')
+  viewB.document.activeElement = confirmB
+  confirmB.onClick({ currentTarget: confirmB })
+  viewB.render(initialTwo)
+
+  // 提交飞行期间窗口重获焦先返回仍含 a1 的新列表对象
+  viewB.window.dispatchFocus()
+  assert.ok(viewB.retryCount >= 1)
+  const staleTwo = makeResults([edition('a1'), edition('a2')])
+  viewB.render(staleTwo)
+  viewB.flushFrames()
+
+  // PATCH 成功后先在仍含 a1 的列表上关闭弹窗，焦点计划必须等待 a1 真正消失
+  viewB.requests[0].resolve({})
+  await viewB.flushMicrotasks()
+  viewB.render(staleTwo)
+  assert.equal(viewB.byType('Dialog').length, 0)
+  viewB.document.activeElement = viewB.document.body
+  viewB.flushFrames()
+  assert.notEqual(viewB.document.activeElement, viewB.byId('rev-card-a1'))
+
+  // 刷新返回仅剩 a2 的列表 -> 排除旧卡 a1，焦点准确落到第 2 条 a2
+  viewB.render(makeResults([a2]))
+  viewB.document.activeElement = viewB.document.body
+  viewB.flushFrames()
+  assert.equal(viewB.byId('rev-card-a1'), undefined)
+  assert.equal(viewB.document.activeElement, viewB.byId('rev-card-a2'))
+})
+
+test('13 条待审进入第 2 页并通过唯一末项回落第 1 页时，焦点落到相邻第 12 条而非第 1 条', async () => {
+  const items = Array.from({ length: 13 }, (_, index) => edition('w' + (index + 1)))
+  const view = fixture()
+  view.setDetail(items[12])
+
+  // 第 1 页渲染 1..12 条，总计 13 条（2 页）
+  const page1Before = makeResults(items.slice(0, 12), {
+    page: 1,
+    counts: { pending: 13, rejected: 0, published: 0, reports: 0 },
+  })
+  view.render(page1Before)
+  const pager = view.byType('PageTurn')[0]
+  assert.ok(pager)
+  assert.equal(pager.page, 1)
+  assert.equal(pager.pages, 2)
+
+  // 翻到第 2 页（仅第 13 条）
+  pager.change(2)
+  const page2 = makeResults([items[12]], {
+    page: 2,
+    counts: { pending: 13, rejected: 0, published: 0, reports: 0 },
+  })
+  view.render(page2)
+  const card13 = view.byId('rev-card-w13')
+  assert.ok(card13)
+  assert.equal(view.byId('rev-card-w12'), undefined)
+
+  // 在第 2 页打开并确认通过第 13 条
+  view.document.activeElement = card13
+  card13.onClick({ currentTarget: card13 })
+  view.render(page2)
+  view.findButton('通过审核').onClick({ currentTarget: view.findButton('通过审核') })
+  view.render(page2)
+  const confirmBtn = view.findButton('确认通过审核')
+  assert.ok(confirmBtn)
+  view.document.activeElement = confirmBtn
+  confirmBtn.onClick({ currentTarget: confirmBtn })
+
+  await view.flushMicrotasks()
+  view.render(page2)
+  assert.equal(view.byType('Dialog').length, 0)
+
+  // 第 2 页刷新接口回落到第 1 页（1..12 条），触发页码自动同步为 1，并经历 useData 切页加载态后渲染第 1 页
+  const page1After = makeResults(items.slice(0, 12), {
+    page: 1,
+    counts: { pending: 12, rejected: 0, published: 1, reports: 0 },
+  })
+  view.render(page1After)
+  view.document.activeElement = view.document.body
+  view.flushFrames()
+
+  view.render(undefined)
+  view.document.activeElement = view.document.body
+  view.flushFrames()
+
+  view.render(page1After)
+  view.document.activeElement = view.document.body
+  view.flushFrames()
+
+  const card12 = view.byId('rev-card-w12')
+  const card1 = view.byId('rev-card-w1')
+  assert.ok(card12)
+  assert.ok(card1)
+  assert.notEqual(view.document.activeElement, card1)
+  assert.equal(view.document.activeElement, card12)
 })
 
