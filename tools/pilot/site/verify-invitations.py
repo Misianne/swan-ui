@@ -373,14 +373,14 @@ def assert_code_rejected(dialog):
     expect(dialog.get_by_role("button", name="注册并登录", exact=True)).to_be_enabled()
 
 
-def recover_with_valid_code(page, dialog, valid_code):
+def recover_with_valid_code(origin, page, dialog, valid_code):
     """Replace invitation input in an existing dialog, confirm alert clears and submit."""
     inv_input = dialog.locator('input[name="invitation"]')
     inv_input.fill("")
     expect(dialog.locator('.swan-sign-in-error[role="alert"]')).to_have_count(0)
     inv_input.fill(valid_code)
     with page.expect_response(
-        lambda r: urlsplit(r.url).path == "/api/register" and r.request.method == "POST"
+        lambda r: r.url == origin + "/api/register" and r.request.method == "POST"
     ) as reply:
         dialog.get_by_role("button", name="注册并登录", exact=True).click()
     assert reply.value.status == 200
@@ -439,7 +439,7 @@ def exercise(browser, origin, private_tmp):
 
             def capture(label):
                 def _on_resp(response):
-                    if urlsplit(response.url).path == "/api/register" and response.request.method == "POST":
+                    if response.url == origin + "/api/register" and response.request.method == "POST":
                         outcomes[label] = {
                             "status": response.status,
                             "elapsed_ms": round((time.perf_counter() - release_ts[0]) * 1000, 1),
@@ -449,8 +449,8 @@ def exercise(browser, origin, private_tmp):
             release_ts = [0.0]
             ctx_a.on("response", capture("A"))
             ctx_b.on("response", capture("B"))
-            ctx_a.route("**/api/register", hold("A"), times=1)
-            ctx_b.route("**/api/register", hold("B"), times=1)
+            ctx_a.route(origin + "/api/register", hold("A"), times=1)
+            ctx_b.route(origin + "/api/register", hold("B"), times=1)
 
             dlg_a.get_by_role("button", name="注册并登录", exact=True).click()
             deadline = time.perf_counter() + 10.0
@@ -521,7 +521,7 @@ def exercise(browser, origin, private_tmp):
                 user_seq, pass_seq = synthetic_credentials()
                 fill_register_form(dlg_seq, user_seq, pass_seq, code_1)
                 with ctx_seq.expect_response(
-                    lambda r: urlsplit(r.url).path == "/api/register" and r.request.method == "POST"
+                    lambda r: r.url == origin + "/api/register" and r.request.method == "POST"
                 ) as seq_reply:
                     dlg_seq.get_by_role("button", name="注册并登录", exact=True).click()
                 assert seq_reply.value.status == 403
@@ -561,7 +561,7 @@ def exercise(browser, origin, private_tmp):
             user_exp, pass_exp = synthetic_credentials()
             fill_register_form(dlg_exp, user_exp, pass_exp, code_exp)
             with ctx_exp.expect_response(
-                lambda r: urlsplit(r.url).path == "/api/register" and r.request.method == "POST"
+                lambda r: r.url == origin + "/api/register" and r.request.method == "POST"
             ) as reply:
                 dlg_exp.get_by_role("button", name="注册并登录", exact=True).click()
             assert reply.value.status == 403
@@ -571,7 +571,7 @@ def exercise(browser, origin, private_tmp):
 
             # Recover in the same form by replacing with a fresh valid code.
             batch_rec2, code_rec2, _ = issue_batch(admin, dialog, capacity=1, days=1)
-            recover_with_valid_code(ctx_exp, dlg_exp, code_rec2)
+            recover_with_valid_code(origin, ctx_exp, dlg_exp, code_rec2)
             assert admin_user_total(admin) == base_users + 2
             ledger_rec2 = refresh_batches(admin, dialog)
             assert ledger_rec2["seats"] == 0
@@ -595,7 +595,7 @@ def exercise(browser, origin, private_tmp):
             user_rev, pass_rev = synthetic_credentials()
             fill_register_form(dlg_rev, user_rev, pass_rev, code_rev)
             with ctx_rev.expect_response(
-                lambda r: urlsplit(r.url).path == "/api/register" and r.request.method == "POST"
+                lambda r: r.url == origin + "/api/register" and r.request.method == "POST"
             ) as reply:
                 dlg_rev.get_by_role("button", name="注册并登录", exact=True).click()
             assert reply.value.status == 403
@@ -605,7 +605,7 @@ def exercise(browser, origin, private_tmp):
 
             # Recover in the same form with a fresh valid code.
             batch_rec3, code_rec3, _ = issue_batch(admin, dialog, capacity=1, days=1)
-            recover_with_valid_code(ctx_rev, dlg_rev, code_rec3)
+            recover_with_valid_code(origin, ctx_rev, dlg_rev, code_rec3)
             assert admin_user_total(admin) == base_users + 3
             ledger_rec3 = refresh_batches(admin, dialog)
             assert ledger_rec3["seats"] == 0
@@ -629,7 +629,7 @@ def exercise(browser, origin, private_tmp):
             ctx_bad.on(
                 "request",
                 lambda req: empty_requests.append(req.method)
-                if urlsplit(req.url).path == "/api/register"
+                if req.url == origin + "/api/register"
                 else None,
             )
             dlg_bad.get_by_role("button", name="注册并登录", exact=True).click()
@@ -641,7 +641,7 @@ def exercise(browser, origin, private_tmp):
             # 4b: Too short + illegal characters.
             dlg_bad.locator('input[name="invitation"]').fill("!@#12")
             with ctx_bad.expect_response(
-                lambda r: urlsplit(r.url).path == "/api/register" and r.request.method == "POST"
+                lambda r: r.url == origin + "/api/register" and r.request.method == "POST"
             ) as reply_short:
                 dlg_bad.get_by_role("button", name="注册并登录", exact=True).click()
             assert reply_short.value.status == 403
@@ -652,7 +652,7 @@ def exercise(browser, origin, private_tmp):
             dlg_bad.locator('input[name="invitation"]').fill("AAAAA-BBBBB-CCCCC-DDDDD")
             expect(dlg_bad.locator('.swan-sign-in-error[role="alert"]')).to_have_count(0)
             with ctx_bad.expect_response(
-                lambda r: urlsplit(r.url).path == "/api/register" and r.request.method == "POST"
+                lambda r: r.url == origin + "/api/register" and r.request.method == "POST"
             ) as reply_fake:
                 dlg_bad.get_by_role("button", name="注册并登录", exact=True).click()
             assert reply_fake.value.status == 403
@@ -663,7 +663,7 @@ def exercise(browser, origin, private_tmp):
 
             # 4d: Direct in-place recovery with a valid code + re-login check.
             batch_rec4, code_rec4, _ = issue_batch(admin, dialog, capacity=1, days=1)
-            recover_with_valid_code(ctx_bad, dlg_bad, code_rec4)
+            recover_with_valid_code(origin, ctx_bad, dlg_bad, code_rec4)
             assert admin_user_total(admin) == base_users + 4
             ledger_rec4 = refresh_batches(admin, dialog)
             assert ledger_rec4["seats"] == 0
