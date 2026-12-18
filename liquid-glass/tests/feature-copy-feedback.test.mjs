@@ -540,7 +540,7 @@ test('五语文案与复制出的深链格式保持不变', async () => {
 test('第二次复制挂起未返回时立即清除上次提示，且切换专题首帧不残留旧提示', async () => {
   const firstFeature = { id: 'feat-pending-a', title: '专题 A', summary: '', tone: 'blue', items: [], starts: 0, ends: 0 }
   const secondFeature = { id: 'feat-pending-b', title: '专题 B', summary: '', tone: 'green', items: [], starts: 0, ends: 0 }
-  const pendingSecond = deferred()
+  const pendingSecond = Promise.withResolvers()
   let call = 0
 
   const view = mountFeatureIntro({
