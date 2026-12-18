@@ -155,6 +155,8 @@ export async function verifyActions({ site, owns }) {
       generationActions, accountActions, curationActions, operationsActions]) {
       await run(actors)
     }
+    const { verifyVisibility } = await import('../visibility/site.mjs')
+    await verifyVisibility(actors, site, owns)
   } finally {
     const outcomes=await Promise.allSettled(sessions.map(async account=>{
       if (!account.ended) await account('/api/logout',{})

@@ -135,7 +135,7 @@ function resolvedLocale(raw) {
   return LOCALES.includes(raw) ? raw : 'zh'
 }
 
-async function loadItem(settings, client, id) {
+async function loadItem(settings, client, id, options) {
   if (settings.offline) {
     const item = await offlineItem(settings, id, settings.locale)
     if (!item) {
@@ -143,7 +143,7 @@ async function loadItem(settings, client, id) {
     }
     return item
   }
-  return onlineItem(client, settings, id, settings.locale)
+  return onlineItem(client, settings, id, settings.locale, options)
 }
 
 async function doctorCommand(parsed, env, io, deps) {
@@ -353,7 +353,7 @@ export async function runCli(argv = process.argv.slice(2), {
     if (command === 'apply') {
       ensurePositionals(parsed.positionals, 1, 1, 'swan-ai apply <id> --to <dir> [--write] [--force]')
       if (!parsed.values.to) throw new CliError('MISSING_TARGET', 'apply requires --to <directory>.', 2)
-      const item = await loadItem(settings, client, parsed.positionals[0])
+      const item = await loadItem(settings, client, parsed.positionals[0], { manifest: true })
       let bufferedPlan
       const result = await applyResource({
         client, item, locale: settings.locale, targetDir: parsed.values.to,

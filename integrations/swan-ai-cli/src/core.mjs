@@ -5,6 +5,8 @@ import { dirname, join, resolve } from 'node:path'
 import { LOCALES, SOURCES, TARGETS, language } from './i18n.mjs'
 
 export const CLI_VERSION = '0.1.0'
+const manifestType = 'application/json; profile="urn:swan-ui:source-manifest:1"'
+const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 
 export class CliError extends Error {
   constructor(code, message, exitCode = 2, details) {
@@ -349,6 +351,16 @@ function validateItemPayload(data) {
   }
   result.files = [...new Set(data.files)]
   if (!result.files.length) throw new CliError('INVALID_RESPONSE', 'API returned a resource without files.', 4)
+  // Older servers supply neither field. Never downgrade a partial manifest.
+  if (data.fileSha256 !== undefined || data.manifestSha256 !== undefined) {
+    if (!validDigest(data.manifestSha256) || !Array.isArray(data.fileSha256) ||
+        result.files.length !== data.files.length || data.fileSha256.length !== result.files.length ||
+        !data.fileSha256.every(validDigest)) {
+      throw new CliError('INVALID_RESPONSE', 'API returned an invalid source manifest.', 4)
+    }
+    result.fileSha256 = data.fileSha256
+    result.manifestSha256 = data.manifestSha256
+  }
   if (typeof data.sourceAvailable === 'boolean') result.sourceAvailable = data.sourceAvailable
   if (typeof data.untrustedContent === 'boolean') result.untrustedContent = data.untrustedContent
   if (typeof data.total === 'number' && Number.isInteger(data.total) && data.total >= 0) result.total = data.total
@@ -402,7 +414,7 @@ export class ApiClient {
     return `${this.settings.api.base}${path}${search}`
   }
 
-  async request(path, params, { type, maxBytes }) {
+  async request(path, params, { type, maxBytes, accept = type, match }) {
     if (this.settings.offline) throw new CliError('OFFLINE', 'Network access is disabled by --offline.', 4)
     const url = this.endpoint(path, params)
     let response
@@ -411,7 +423,8 @@ export class ApiClient {
         method: 'GET',
         redirect: 'error',
         signal: AbortSignal.timeout(this.settings.timeout),
-        headers: { Accept: type, 'User-Agent': `swan-ai-cli/${CLI_VERSION}` },
+        headers: { Accept: accept, 'User-Agent': `swan-ai-cli/${CLI_VERSION}`,
+          ...(match && { 'If-Match': '"' + match + '"' }) },
       })
     } catch (error) {
       if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
@@ -435,6 +448,9 @@ export class ApiClient {
       throw new CliError('API_UNREACHABLE', 'API connection was interrupted before the response completed.', 4)
     }
     if (!response.ok) {
+      if (response.status === 412 && match) {
+        throw new CliError('SOURCE_CHANGED', 'Source changed during export. Refresh the item and retry.', 3)
+      }
       let data
       try { data = JSON.parse(bytes.toString('utf8')) } catch {}
       const code = response.status === 404 ? 'NOT_FOUND'
@@ -475,12 +491,12 @@ export class ApiClient {
     return { args: input, data: validateSearchPayload(data) }
   }
 
-  async item(id, locale) {
+  async item(id, locale, { manifest = false } = {}) {
     const resourceId = validateResourceId(id)
     const lang = language(locale)
     const { bytes } = await this.request('/api/ai/item', {
       id: resourceId, locale: lang, limit: '1',
-    }, { type: 'application/json', maxBytes: 2 * 1024 * 1024 })
+    }, { type: 'application/json', maxBytes: 2 * 1024 * 1024, accept: manifest ? manifestType : undefined })
     let data
     try { data = JSON.parse(bytes.toString('utf8')) } catch {
       throw new CliError('INVALID_RESPONSE', 'API returned malformed JSON.', 4)
@@ -492,20 +508,23 @@ export class ApiClient {
     return item
   }
 
-  async file(id, locale, file) {
+  async file(id, locale, file, expectedSha256) {
     const resourceId = validateResourceId(id)
     if (typeof file !== 'string' || !file || file.length > 1024 || /[\u0000-\u001f\u007f]/.test(file)) {
       throw new CliError('INVALID_FILE_PATH', 'API returned an unsafe file path.', 4)
     }
     const { bytes, response } = await this.request('/api/ai/file', {
       id: resourceId, locale: language(locale), file,
-    }, { type: 'text/plain', maxBytes: 512 * 1024 })
+    }, { type: 'text/plain', maxBytes: 512 * 1024, match: expectedSha256 })
+    if (expectedSha256 && createHash('sha256').update(bytes).digest('hex') !== expectedSha256) {
+      throw new CliError('SOURCE_CHANGED', 'Source changed during export. Refresh the item and retry.', 3)
+    }
     const disposition = response.headers.get('content-disposition') || ''
     if (!/^attachment\b/i.test(disposition)) {
       throw new CliError('INVALID_RESPONSE', 'API file response is not an attachment.', 4)
     }
     try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     } catch {
       throw new CliError('INVALID_RESPONSE', 'Source file is not valid UTF-8 text.', 4)
     }
@@ -558,8 +577,8 @@ export async function offlineSearch(settings, args, locale) {
   }
 }
 
-export async function onlineItem(client, settings, id, locale) {
-  const item = await client.item(id, locale)
+export async function onlineItem(client, settings, id, locale, options) {
+  const item = await client.item(id, locale, options)
   const key = itemCacheKey(id, locale)
   try {
     await writeCache(settings.cacheDir, 'item', key, item)
